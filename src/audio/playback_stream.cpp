@@ -105,14 +105,19 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
         return 0;
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    const uint64_t stop_epoch = this->stop_epoch_.load();
     std::unique_lock lock(this->mutex_);
+    if (this->stopping_.load() || this->stop_epoch_.load() != stop_epoch) {
+        return 0;
+    }
 
     if (this->alive_() && format != this->format_) {
         // What is queued is in the old format: it plays out before the stream reopens
-        const bool drained = this->room_.wait_until(lock, deadline, [this] {
-            return this->ring_.available() == 0 || this->stopping_.load() || !this->alive_();
+        const bool drained = this->room_.wait_until(lock, deadline, [this, stop_epoch] {
+            return this->ring_.available() == 0 || this->stopping_.load() ||
+                   this->stop_epoch_.load() != stop_epoch || !this->alive_();
         });
-        if (!drained) {
+        if (!drained || this->stopping_.load() || this->stop_epoch_.load() != stop_epoch) {
             return 0;
         }
     }
@@ -120,7 +125,10 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
         if (this->stream_ != nullptr) {
             this->abandon_();
         }
-        if (this->stopping_.load() || !this->open_(format)) {
+        if (this->stopping_.load() || this->stop_epoch_.load() != stop_epoch) {
+            return 0;
+        }
+        if (!this->open_(format)) {
             // Taken, not refused: returning 0 for ever would spin the player
             const auto frames =
                 static_cast<uint32_t>(usable / stride) + this->owed_frames_.exchange(0);
@@ -169,6 +177,7 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
 
 void PlaybackStream::stop() {
     // Before the mutex, so a waiting write() or open_() gives up
+    this->stop_epoch_.fetch_add(1);
     this->stopping_.store(true);
     this->room_.notify_all();
     if (pw_thread_loop* loop = this->loop_.load(); loop != nullptr) {
@@ -350,13 +359,18 @@ bool PlaybackStream::open_(const Format& format) {
     return true;
 }
 
-void PlaybackStream::close_() {
+void PlaybackStream::close_(bool owe_remaining) {
     if (this->stream_ != nullptr) {
         const LoopLock loop_lock(this->loop_);
         // Disconnect before destroy, under the loop lock: disconnect waits out on_process()
         pw_stream_disconnect(this->stream_);
         pw_stream_destroy(this->stream_);
         this->stream_ = nullptr;
+    }
+    // Count unread frames only after on_process() has stopped, so none are counted twice
+    if (owe_remaining && this->bytes_per_frame_ != 0) {
+        this->owed_frames_.fetch_add(
+            static_cast<uint32_t>(this->ring_.available() / this->bytes_per_frame_));
     }
     ++this->generation_;
     this->format_ = {};
@@ -369,11 +383,7 @@ void PlaybackStream::close_() {
 }
 
 void PlaybackStream::abandon_() {
-    if (this->bytes_per_frame_ != 0) {
-        this->owed_frames_.fetch_add(
-            static_cast<uint32_t>(this->ring_.available() / this->bytes_per_frame_));
-    }
-    this->close_();
+    this->close_(true);
 }
 
 bool PlaybackStream::alive_() const {
