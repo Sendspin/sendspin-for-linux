@@ -5,6 +5,7 @@
 
 #include <QProcess>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTest>
 
 namespace {
@@ -178,6 +179,25 @@ private slots:
         QVERIFY(outputs.start());
         QVERIFY(!outputs.set_own_default(true));
         QCOMPARE(outputs.configured_default(), "");
+    }
+
+    void startsAndProbesFormatsAsynchronously() {
+        Outputs outputs("sendspin-test-async");
+        QSignalSpy ready(&outputs, &Outputs::ready);
+        QSignalSpy failed(&outputs, &Outputs::startFailed);
+        outputs.start_async();
+        QTRY_VERIFY(ready.count() > 0 || failed.count() > 0);
+        if (failed.count() > 0) {
+            SKIP_UNLESS_REQUIRED("no PipeWire daemon");
+        }
+        QVERIFY(outputs.connected());
+        QTRY_VERIFY(outputs.target().has_value());
+
+        bool probed = false;
+        outputs.probe_formats_async(*outputs.target(), [&probed](SinkFormats /*formats*/) {
+            probed = true;
+        });
+        QTRY_VERIFY(probed);
     }
 };
 

@@ -91,12 +91,13 @@ private:
     void show_update_();
     /// Starts the version just installed in this one's place
     void restart_();
-    /// Starts watching the outputs. What the player advertises: read once, here, as a role's
-    /// formats cannot change while the client runs.
-    std::vector<sendspin::AudioSupportedFormatObject> probe_formats_();
+    void on_outputs_ready_();
+    void on_outputs_failed_();
+    void start_services_(std::vector<sendspin::AudioSupportedFormatObject> formats);
 
     /// Read before an update replaces the file
     const QString program_;
+    bool services_started_{false};
     QMenu menu_;
     QAction* status_{nullptr};
     /// The newer release, or how installing it goes; hidden without one

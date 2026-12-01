@@ -58,6 +58,9 @@ public:
            QObject* parent = nullptr);
     ~Client() override;
 
+    /// @brief Sets the player formats before the first start()
+    void set_player_formats(std::vector<sendspin::AudioSupportedFormatObject> formats);
+
     /// @brief Starts listening for servers and advertising. The first start creates the identity.
     bool start();
     void stop();
