@@ -105,14 +105,23 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
         return 0;
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    const uint64_t stop_epoch = this->stop_epoch_.load();
     std::unique_lock lock(this->mutex_);
+    if (this->stopping_.load() || this->stop_epoch_.load() != stop_epoch) {
+        return 0;
+    }
 
     if (this->alive_() && format != this->format_) {
         // What is queued is in the old format: it plays out before the stream reopens
-        const bool drained = this->room_.wait_until(lock, deadline, [this] {
-            return this->ring_.available() == 0 || this->stopping_.load() || !this->alive_();
-        });
-        if (!drained) {
+        const uint64_t drain_generation = this->generation_;
+        const bool drained =
+            this->room_.wait_until(lock, deadline, [this, stop_epoch, drain_generation] {
+                return this->ring_.available() == 0 || this->stopping_.load() ||
+                       this->stop_epoch_.load() != stop_epoch ||
+                       this->generation_ != drain_generation || !this->alive_();
+            });
+        if (!drained || this->stopping_.load() || this->stop_epoch_.load() != stop_epoch ||
+            this->generation_ != drain_generation) {
             return 0;
         }
     }
@@ -120,7 +129,10 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
         if (this->stream_ != nullptr) {
             this->abandon_();
         }
-        if (this->stopping_.load() || !this->open_(format)) {
+        if (this->stopping_.load() || this->stop_epoch_.load() != stop_epoch) {
+            return 0;
+        }
+        if (!this->open_(format)) {
             // Taken, not refused: returning 0 for ever would spin the player
             const auto frames =
                 static_cast<uint32_t>(usable / stride) + this->owed_frames_.exchange(0);
@@ -169,6 +181,7 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
 
 void PlaybackStream::stop() {
     // Before the mutex, so a waiting write() gives up
+    this->stop_epoch_.fetch_add(1);
     this->stopping_.store(true);
     this->room_.notify_all();
     const std::lock_guard lock(this->mutex_);

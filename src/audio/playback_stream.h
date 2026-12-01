@@ -158,6 +158,8 @@ private:
 
     /// Set before stop() takes the mutex, so a waiting write() gives up
     std::atomic<bool> stopping_{false};
+    /// Bumped on every stop(), so a write() racing stop() never reopens the stream after it returns
+    std::atomic<uint64_t> stop_epoch_{0};
     /// The graph errored or dropped the stream
     std::atomic<bool> failed_{false};
     std::atomic<int> state_{PW_STREAM_STATE_UNCONNECTED};
