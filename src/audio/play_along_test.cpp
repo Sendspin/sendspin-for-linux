@@ -329,6 +329,31 @@ private slots:
         QVERIFY(!play_along.is_open());
     }
 
+    void startsMutedWithoutBurst() {
+        SendspinOutput sink(nullptr, SINK);
+        Heard heard;
+        sink.set_consumer([&heard](const CapturedBlock& block) { heard.captured(block); });
+        if (!sink.start()) {
+            SKIP_UNLESS_REQUIRED("no PipeWire daemon");
+        }
+        PlayAlong play_along(OWN, "sendspin-test-play-along");
+        play_along.set_target(SINK);
+        play_along.set_gain(0.0F);
+        play_along.set_active(true);
+        QVERIFY(play_along.is_open());
+        QTRY_VERIFY(play_along.delay_ns() > 0);
+
+        std::vector<float> level(static_cast<size_t>(24000) * CHANNELS, 0.5F);
+        const int64_t due_ns = clock_ns(CLOCK_MONOTONIC_RAW) + (200 * MS);
+        QVERIFY(play_along.write(level.data(), 24000, due_ns));
+        QTest::qWait(800);
+        QCOMPARE(heard.loud_frames.load(), uint64_t{0});
+        QCOMPARE(heard.peak_millionths.load(), 0);
+
+        play_along.set_active(false);
+        QVERIFY(!play_along.is_open());
+    }
+
     // With the Sendspin output as the system's default, this PC's own output is still another,
     // and the stream is linked to that one alone
     void neverLinksToTheSendspinOutput() {
