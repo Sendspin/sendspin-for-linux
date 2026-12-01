@@ -152,6 +152,8 @@ bool PlayAlong::open_() {
 
     // No render() runs yet. What the queue still holds is late by now, and is dropped.
     this->failed_.store(false);
+    this->dry_ = false;
+    this->marked_ = false;
     this->ramped_gain_ = this->gain_.load(std::memory_order_relaxed);
     this->corrector_.resync();
 
@@ -169,10 +171,10 @@ bool PlayAlong::open_() {
             err =
                 pw_stream_connect(this->stream_, PW_DIRECTION_OUTPUT, PW_ID_ANY, flags, params, 1);
         } else {
-            err = -errno;
+            err = errno != 0 ? -errno : -ENOMEM;
         }
     }
-    if (err < 0) {
+    if (this->stream_ == nullptr || err < 0) {
         qCWarning(lc_play_along, "cannot play along on %s: %s", this->target_->constData(),
                   spa_strerror(err));
         this->close_();
@@ -269,10 +271,21 @@ void PlayAlong::render(float* out, uint32_t frames, int64_t heard_ns) {
             break;
         }
         const bool resyncing = this->corrector_.resyncing();
-        step = this->corrector_.next(heard_ns - this->due_of_(read), frames, queued);
-        // Lateness is counted on this block's timeline, which the next block need not continue
+        const int64_t error_ns = heard_ns - this->due_of_(read);
         const uint64_t marks = this->marks_read_.load(std::memory_order_relaxed);
-        if (resyncing && marks != this->marks_written_.load(std::memory_order_acquire)) {
+        const uint64_t marks_written = this->marks_written_.load(std::memory_order_acquire);
+        // Lateness is counted on this block's timeline, which the next block need not continue
+        if (resyncing && error_ns > 0 && marks != marks_written) {
+            const uint64_t block_end = this->marks_[marks % QUEUE_BLOCKS].index;
+            const uint64_t drop_frames =
+                static_cast<uint64_t>(error_ns) * RATE / 1'000'000'000;
+            if (read + drop_frames >= block_end) {
+                read = block_end;
+                continue;
+            }
+        }
+        step = this->corrector_.next(error_ns, frames, queued);
+        if (resyncing && marks != marks_written) {
             const uint64_t block_end = this->marks_[marks % QUEUE_BLOCKS].index;
             if (read + step.drop >= block_end) {
                 read = block_end;
@@ -291,15 +304,34 @@ void PlayAlong::render(float* out, uint32_t frames, int64_t heard_ns) {
         this->copy_out_(out + (static_cast<size_t>(done) * CHANNELS), read, 1);
         done++;
     }
-    const uint32_t played = std::min(frames - done, static_cast<uint32_t>(written - read));
+    uint32_t played = std::min(frames - done, static_cast<uint32_t>(written - read));
+    bool jumped = false;
+    if (played > 0 && this->marked_) {
+        const uint64_t marks_written = this->marks_written_.load(std::memory_order_acquire);
+        for (uint64_t m = this->marks_read_.load(std::memory_order_relaxed); m != marks_written;
+             m++) {
+            const Mark next = this->marks_[m % QUEUE_BLOCKS];
+            if (next.index >= read + played) {
+                break;
+            }
+            if (next.index > read &&
+                std::abs(next.due_ns - this->due_of_(next.index)) > DriftCorrector::RESYNC_NS) {
+                played = static_cast<uint32_t>(next.index - read);
+                jumped = true;
+                break;
+            }
+        }
+    }
     this->copy_out_(out + (static_cast<size_t>(done) * CHANNELS), read, played);
     read += played;
     done += played;
     if (done < frames) {
         std::fill_n(out + (static_cast<size_t>(done) * CHANNELS),
                     static_cast<size_t>(frames - done) * CHANNELS, 0.0F);
-        // Ran dry while playing; a wait for the first audio, or for audio in time, is none
-        if (this->marked_ && !this->corrector_.resyncing()) {
+        if (jumped) {
+            this->corrector_.resync();
+        } else if (this->marked_ && !this->corrector_.resyncing()) {
+            // Ran dry while playing; a wait for the first audio, or for audio in time, is none
             this->dry_ = true;
             this->corrector_.resync();
         }
