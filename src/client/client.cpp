@@ -139,12 +139,19 @@ void Client::sync_() {
     QString server_name;
     if (connected) {
         if (const auto server = this->client_.server_information()) {
-            server_name =
-                QString::fromUtf8(server->name.data(), static_cast<qsizetype>(server->name.size()));
+            if (server->name != this->server_name_raw_) {
+                this->server_name_raw_ = server->name;
+                server_name = QString::fromUtf8(server->name.data(),
+                                                static_cast<qsizetype>(server->name.size()));
+            } else {
+                server_name = this->server_name_;
+            }
         } else {
             // The name trails the connection by a tick
             server_name = this->server_name_;
         }
+    } else {
+        this->server_name_raw_.clear();
     }
 
     if (!server_name.isEmpty()) {

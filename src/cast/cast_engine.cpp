@@ -34,6 +34,8 @@ using speaker_menu::Step;
 namespace {
 
 constexpr int REFRESH_MS = 250;
+/// Slower poll when idle with discovered-only speakers, to notice mDNS expiry
+constexpr int IDLE_REFRESH_MS = 2000;
 /// How long a step may take to show before it is tried again
 constexpr int64_t STEP_NS = 2'000'000'000;
 /// A latency change smaller than this isn't worth telling the graph
@@ -261,7 +263,6 @@ bool CastEngine::start(uint16_t port, bool discovery) {
         }
     }
 
-    this->timer_.start();
     this->refresh_();
     return true;
 }
@@ -582,6 +583,26 @@ void CastEngine::refresh_() {
         this->send_group_levels_();
     }
     this->publish_rows_();
+
+    const bool active = this->cast_group_.has_value() || this->feed_.input() != nullptr ||
+                        this->local_plays_ || now_ns < this->cast_deadline_ns_ ||
+                        now_ns < this->levels_until_ns_ ||
+                        std::ranges::any_of(this->speakers_, [now_ns](const Speaker& speaker) {
+                            return speaker.facts.ticked || now_ns < speaker.busy_until_ns;
+                        });
+    const bool any_listed = std::ranges::any_of(
+        this->speakers_, [](const Speaker& speaker) { return speaker.listed; });
+    if (active) {
+        if (!this->timer_.isActive() || this->timer_.interval() != REFRESH_MS) {
+            this->timer_.start(REFRESH_MS);
+        }
+    } else if (any_listed) {
+        if (!this->timer_.isActive() || this->timer_.interval() != IDLE_REFRESH_MS) {
+            this->timer_.start(IDLE_REFRESH_MS);
+        }
+    } else {
+        this->timer_.stop();
+    }
 }
 
 void CastEngine::sync_clients_() {
