@@ -113,10 +113,12 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
 
     if (this->alive_() && format != this->format_) {
         // What is queued is in the old format: it plays out before the stream reopens
+        this->waiters_.fetch_add(1, std::memory_order_seq_cst);
         const bool drained = this->room_.wait_until(lock, deadline, [this, stop_epoch] {
             return this->ring_.available() == 0 || this->stopping_.load() ||
                    this->stop_epoch_.load() != stop_epoch || !this->alive_();
         });
+        this->waiters_.fetch_sub(1, std::memory_order_relaxed);
         if (!drained || this->stopping_.load() || this->stop_epoch_.load() != stop_epoch) {
             return 0;
         }
@@ -167,10 +169,12 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
             done += written;
             continue;
         }
+        this->waiters_.fetch_add(1, std::memory_order_seq_cst);
         const bool woken = this->room_.wait_until(lock, deadline, [this, stride, generation] {
             return this->ring_.free_space() >= stride || this->stopping_.load() ||
                    this->generation_ != generation;
         });
+        this->waiters_.fetch_sub(1, std::memory_order_relaxed);
         // Out of time, or the stream changed while unlocked: report only what landed
         if (!woken || this->generation_ != generation) {
             break;
@@ -577,8 +581,10 @@ void PlaybackStream::on_process(void* data) {
     buffer->size = frames;
     pw_stream_queue_buffer(self->stream_, buffer);
 
-    // Without the mutex: a missed wakeup costs a waiting write() one cycle
-    self->room_.notify_one();
+    // Without the mutex: skip pthread_cond_signal when no writer is waiting
+    if (played != 0 && self->waiters_.load(std::memory_order_seq_cst) != 0) {
+        self->room_.notify_one();
+    }
     if (report != 0 && self->played_) {
         self->played_(report, finish_us);
     }

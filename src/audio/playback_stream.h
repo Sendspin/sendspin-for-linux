@@ -125,6 +125,8 @@ private:
     mutable std::mutex mutex_;
     /// Signalled by the process callback when it has taken audio from the ring
     std::condition_variable room_;
+    /// Number of write() calls waiting on room_; avoids RT notify_one() when 0
+    std::atomic<uint32_t> waiters_{0};
     PcmRing ring_;
 
     std::atomic<pw_thread_loop*> loop_{nullptr};
