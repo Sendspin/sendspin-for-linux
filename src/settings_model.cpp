@@ -200,10 +200,22 @@ bool SettingsModel::open_at_login() const {
 }
 
 void SettingsModel::setOpenAtLogin(bool open) {
-    if (open != autostart::enabled()) {
-        // Told even of a refusal, which puts the switch back
-        autostart::set_enabled(open, {}, this, [this] { emit this->openAtLoginChanged(); });
+    if (this->autostart_pending_) {
+        this->autostart_wanted_ = open;
+        return;
     }
+    if (open == autostart::enabled()) {
+        return;
+    }
+    this->autostart_pending_ = true;
+    // Told even of a refusal, which puts the switch back
+    autostart::set_enabled(open, {}, this, [this] {
+        this->autostart_pending_ = false;
+        emit this->openAtLoginChanged();
+        if (const std::optional<bool> next = std::exchange(this->autostart_wanted_, std::nullopt)) {
+            this->setOpenAtLogin(*next);
+        }
+    });
 }
 
 // ==============================================================================

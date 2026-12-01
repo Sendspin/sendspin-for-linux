@@ -217,4 +217,6 @@ private:
     int pairing_digits_{6};
     QString pairing_message_;
     int qr_serial_{0};
+    bool autostart_pending_{false};
+    std::optional<bool> autostart_wanted_;
 };

@@ -92,12 +92,19 @@ public:
 
 public slots:
     void onResponse(uint response, const QVariantMap& results) {
+        if (this->handled_) {
+            return;
+        }
+        this->handled_ = true;
         // 0 is success; cancelled or refused, nothing starts it
-        this->done_(response == 0 && results.value(QStringLiteral("autostart")).toBool());
+        if (this->done_) {
+            this->done_(response == 0 && results.value(QStringLiteral("autostart")).toBool());
+        }
         this->deleteLater();
     }
 
 private:
+    bool handled_{false};
     std::function<void(bool)> done_;
 };
 
