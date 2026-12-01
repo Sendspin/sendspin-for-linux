@@ -113,15 +113,11 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
 
     if (this->alive_() && format != this->format_) {
         // What is queued is in the old format: it plays out before the stream reopens
-        const uint64_t drain_generation = this->generation_;
-        const bool drained =
-            this->room_.wait_until(lock, deadline, [this, stop_epoch, drain_generation] {
-                return this->ring_.available() == 0 || this->stopping_.load() ||
-                       this->stop_epoch_.load() != stop_epoch ||
-                       this->generation_ != drain_generation || !this->alive_();
-            });
-        if (!drained || this->stopping_.load() || this->stop_epoch_.load() != stop_epoch ||
-            this->generation_ != drain_generation) {
+        const bool drained = this->room_.wait_until(lock, deadline, [this, stop_epoch] {
+            return this->ring_.available() == 0 || this->stopping_.load() ||
+                   this->stop_epoch_.load() != stop_epoch || !this->alive_();
+        });
+        if (!drained || this->stopping_.load() || this->stop_epoch_.load() != stop_epoch) {
             return 0;
         }
     }
