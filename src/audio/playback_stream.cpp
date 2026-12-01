@@ -168,9 +168,13 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
 }
 
 void PlaybackStream::stop() {
-    // Before the mutex, so a waiting write() gives up
+    // Before the mutex, so a waiting write() or open_() gives up
     this->stopping_.store(true);
     this->room_.notify_all();
+    if (pw_thread_loop* loop = this->loop_.load(); loop != nullptr) {
+        const LoopLock loop_lock(loop);
+        pw_thread_loop_signal(loop, false);
+    }
     const std::lock_guard lock(this->mutex_);
     this->close_();
     this->owed_frames_.store(0);
@@ -226,16 +230,17 @@ bool PlaybackStream::open_(const Format& format) {
                   format.channels, format.bits);
         return false;
     }
-    if (this->loop_ == nullptr) {
-        this->loop_ = pw_thread_loop_new("sendspin-player", nullptr);
-        if (this->loop_ == nullptr || pw_thread_loop_start(this->loop_) < 0) {
+    pw_thread_loop* loop = this->loop_.load();
+    if (loop == nullptr) {
+        loop = pw_thread_loop_new("sendspin-player", nullptr);
+        if (loop == nullptr || pw_thread_loop_start(loop) < 0) {
             qCWarning(lc_playback, "cannot start a PipeWire loop");
-            if (this->loop_ != nullptr) {
-                pw_thread_loop_destroy(this->loop_);
-                this->loop_ = nullptr;
+            if (loop != nullptr) {
+                pw_thread_loop_destroy(loop);
             }
             return false;
         }
+        this->loop_.store(loop);
     }
 
     // The format and the ring change here, while no process callback can run
@@ -299,10 +304,10 @@ bool PlaybackStream::open_(const Format& format) {
 
     int err = 0;
     {
-        const LoopLock loop_lock(this->loop_);
+        const LoopLock loop_lock(loop);
         // pw_stream_new_simple() consumes props even on failure
-        this->stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(this->loop_), STREAM_NAME,
-                                             props, &events, this);
+        this->stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop), STREAM_NAME, props,
+                                             &events, this);
         if (this->stream_ != nullptr) {
             const auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT |
                                                             PW_STREAM_FLAG_MAP_BUFFERS |
@@ -313,17 +318,17 @@ bool PlaybackStream::open_(const Format& format) {
             err = -errno;
         }
         if (err >= 0) {
-            // PAUSED counts: the graph has the stream
+            // PAUSED counts: the graph has the stream.
+            // UNCONNECTED after connect() set CONNECTING is a refusal.
             timespec deadline{};
-            pw_thread_loop_get_time(this->loop_, &deadline,
+            pw_thread_loop_get_time(loop, &deadline,
                                     static_cast<int64_t>(OPEN_TIMEOUT_MS) * 1000 * 1000);
             while (true) {
                 const int state = this->state_.load();
-                if (state == PW_STREAM_STATE_STREAMING || state == PW_STREAM_STATE_PAUSED ||
-                    state == PW_STREAM_STATE_ERROR) {
+                if (state != PW_STREAM_STATE_CONNECTING || this->stopping_.load()) {
                     break;
                 }
-                if (pw_thread_loop_timed_wait_full(this->loop_, &deadline) != 0) {
+                if (pw_thread_loop_timed_wait_full(loop, &deadline) != 0) {
                     break;
                 }
             }
@@ -331,7 +336,8 @@ bool PlaybackStream::open_(const Format& format) {
     }
 
     const int state = this->state_.load();
-    if (err < 0 || (state != PW_STREAM_STATE_STREAMING && state != PW_STREAM_STATE_PAUSED)) {
+    if (err < 0 || this->stopping_.load() ||
+        (state != PW_STREAM_STATE_STREAMING && state != PW_STREAM_STATE_PAUSED)) {
         qCWarning(lc_playback, "cannot play on %s: %s", this->target_->constData(),
                   err < 0 ? spa_strerror(err) : "PipeWire did not take the stream");
         this->close_();

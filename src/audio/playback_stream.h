@@ -127,7 +127,7 @@ private:
     std::condition_variable room_;
     PcmRing ring_;
 
-    pw_thread_loop* loop_{nullptr};
+    std::atomic<pw_thread_loop*> loop_{nullptr};
     pw_stream* stream_{nullptr};
     std::optional<QByteArray> target_;
     Format format_;
