@@ -341,11 +341,11 @@ private slots:
         play_along.set_gain(0.0F);
         play_along.set_active(true);
         QVERIFY(play_along.is_open());
-        QTRY_VERIFY(play_along.delay_ns() > 0);
 
+        // Due already, so it plays in the stream's first cycles: where a ramp down would be
         std::vector<float> level(static_cast<size_t>(24000) * CHANNELS, 0.5F);
-        const int64_t due_ns = clock_ns(CLOCK_MONOTONIC_RAW) + (200 * MS);
-        QVERIFY(play_along.write(level.data(), 24000, due_ns));
+        QVERIFY(play_along.write(level.data(), 24000, clock_ns(CLOCK_MONOTONIC_RAW)));
+        QTRY_VERIFY(play_along.delay_ns() > 0);
         QTest::qWait(800);
         QCOMPARE(heard.loud_frames.load(), uint64_t{0});
         QCOMPARE(heard.peak_millionths.load(), 0);
