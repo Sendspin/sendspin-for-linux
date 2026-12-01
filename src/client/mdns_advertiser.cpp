@@ -205,6 +205,7 @@ void MdnsAdvertiser::publish_(AvahiClient* client) {
         if (this->group_ == nullptr) {
             qCWarning(lc_mdns, "no avahi entry group: %s",
                       avahi_strerror(avahi_client_errno(client)));
+            this->republish_ = true;
             return;
         }
     }
@@ -249,6 +250,16 @@ void MdnsAdvertiser::publish_(AvahiClient* client) {
     if (result < 0) {
         qCWarning(lc_mdns, "advertising failed: %s", avahi_strerror(result));
         avahi_entry_group_reset(this->group_);
+        if (result == AVAHI_ERR_COLLISION) {
+            char* name = avahi_alternative_service_name(this->name_.constData());
+            char* host = avahi_alternative_host_name(
+                this->host_name_.first(this->host_name_.size() - 6).constData());
+            this->name_ = name;
+            this->host_name_ = QByteArray(host) + ".local";
+            avahi_free(name);
+            avahi_free(host);
+        }
+        this->republish_ = true;
     }
 }
 
