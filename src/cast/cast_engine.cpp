@@ -469,6 +469,7 @@ void CastEngine::on_disconnected_(const ClientInfo& info, const ClientDisconnect
         }
         speaker->left_as = speaker_menu::after_disconnect(disconnect);
         speaker->group.reset();
+        speaker->facts.in_cast = false;
         speaker->busy_until_ns = 0;
         speaker->cant_play = false;
         speaker->pairing_asked = false;
@@ -622,8 +623,6 @@ void CastEngine::sync_clients_() {
             speaker.group.reset();
             speaker.facts.in_cast = false;
             speaker.cant_play = false;
-        } else if (!this->cast_group_) {
-            speaker.facts.in_cast = false;
         }
     }
 
