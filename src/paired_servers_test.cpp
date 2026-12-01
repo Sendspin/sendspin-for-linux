@@ -74,6 +74,18 @@ private slots:
                  QStringLiteral("server-%1").arg(PairedServers::MAX_SERVERS + 3));
         QCOMPARE(servers.list().last().id, "server-4");
     }
+
+    void clampsCorruptSize() {
+        const QTemporaryDir dir;
+        QFile file(dir.path() + "/paired_servers.ini");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[servers]\nsize=999999999\n1\\id=server-a\n1\\name=Den\n");
+        file.close();
+        const PairedServers servers(dir.path().toStdString());
+        const QList<PairedServer> list = servers.list();
+        QCOMPARE(list.size(), PairedServers::MAX_SERVERS);
+        QCOMPARE(list.first().id, "server-a");
+    }
 };
 
 QTEST_GUILESS_MAIN(PairedServersTest)

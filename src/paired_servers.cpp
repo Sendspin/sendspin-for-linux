@@ -4,6 +4,8 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <algorithm>
+
 namespace {
 
 constexpr QFileDevice::Permissions OWNER_ONLY = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
@@ -16,7 +18,7 @@ PairedServers::PairedServers(const std::filesystem::path& data_dir)
 QList<PairedServer> PairedServers::list() const {
     QSettings file(this->path_, QSettings::IniFormat);
     QList<PairedServer> servers;
-    const int count = file.beginReadArray("servers");
+    const int count = std::clamp(file.beginReadArray("servers"), 0, static_cast<int>(MAX_SERVERS));
     for (int i = 0; i < count; i++) {
         file.setArrayIndex(i);
         servers.append({file.value("id").toString(), file.value("name").toString(),
