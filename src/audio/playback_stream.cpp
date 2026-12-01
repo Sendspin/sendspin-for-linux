@@ -26,9 +26,11 @@ namespace {
 
 constexpr const char* STREAM_NAME = "Sendspin";
 
-/// What the ring holds; the graph is asked for a third of it per cycle
+/// Target buffering for the latency hint; the graph is asked for a third of it per cycle
 constexpr uint32_t RING_MS = 80;
-constexpr size_t MIN_RING_FRAMES = 1024;
+constexpr size_t MIN_LATENCY_FRAMES = 1024;
+/// PipeWire's default max quantum (8192): the ring must hold at least one full cycle
+constexpr size_t MIN_RING_FRAMES = 8192;
 constexpr size_t RING_QUANTA = 3;
 
 constexpr int OPEN_TIMEOUT_MS = 500;
@@ -56,6 +58,11 @@ spa_audio_format sample_format_for(uint8_t bits) {
 
 size_t ring_frames(uint32_t rate) {
     return std::max<size_t>(static_cast<size_t>(rate) * RING_MS / 1000, MIN_RING_FRAMES);
+}
+
+size_t latency_frames(uint32_t rate) {
+    return std::max<size_t>(static_cast<size_t>(rate) * RING_MS / 1000, MIN_LATENCY_FRAMES) /
+           RING_QUANTA;
 }
 
 int64_t now_us() {
@@ -269,7 +276,7 @@ bool PlaybackStream::open_(const Format& format) {
     // would come back in as this PC's input. node.dont-move keeps a mixer's "move this stream" from
     // doing the same. No restored volume or target: both are set from here.
     const std::string latency =
-        std::to_string(frames / RING_QUANTA) + "/" + std::to_string(format.rate);
+        std::to_string(latency_frames(format.rate)) + "/" + std::to_string(format.rate);
     pw_properties* props = pw_properties_new(
         PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback", PW_KEY_MEDIA_ROLE, "Music",
         PW_KEY_APP_NAME, STREAM_NAME, PW_KEY_APP_ID, APP_ID, PW_KEY_NODE_NAME,
