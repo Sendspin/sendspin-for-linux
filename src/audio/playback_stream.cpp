@@ -129,6 +129,10 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
             return 0;
         }
         if (!this->open_(format)) {
+            // A stop() cut the open short: not taken, as any write() it races
+            if (this->stop_epoch_.load() != stop_epoch) {
+                return 0;
+            }
             // Taken, not refused: returning 0 for ever would spin the player
             const auto frames =
                 static_cast<uint32_t>(usable / stride) + this->owed_frames_.exchange(0);
@@ -315,8 +319,8 @@ bool PlaybackStream::open_(const Format& format) {
     {
         const LoopLock loop_lock(loop);
         // pw_stream_new_simple() consumes props even on failure
-        this->stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop), STREAM_NAME, props,
-                                             &events, this);
+        this->stream_ =
+            pw_stream_new_simple(pw_thread_loop_get_loop(loop), STREAM_NAME, props, &events, this);
         if (this->stream_ != nullptr) {
             const auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT |
                                                             PW_STREAM_FLAG_MAP_BUFFERS |
@@ -345,10 +349,14 @@ bool PlaybackStream::open_(const Format& format) {
     }
 
     const int state = this->state_.load();
-    if (err < 0 || this->stopping_.load() ||
+    const bool stopped = this->stopping_.load();
+    if (err < 0 || stopped ||
         (state != PW_STREAM_STATE_STREAMING && state != PW_STREAM_STATE_PAUSED)) {
-        qCWarning(lc_playback, "cannot play on %s: %s", this->target_->constData(),
-                  err < 0 ? spa_strerror(err) : "PipeWire did not take the stream");
+        // A stop() that ended the wait is no failure
+        if (!stopped) {
+            qCWarning(lc_playback, "cannot play on %s: %s", this->target_->constData(),
+                      err < 0 ? spa_strerror(err) : "PipeWire did not take the stream");
+        }
         this->close_();
         return false;
     }
