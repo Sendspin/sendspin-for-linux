@@ -147,6 +147,10 @@ void NowPlaying::on_image_display(uint8_t /*slot*/, uint32_t /*lateness_ms*/) {
 }
 
 void NowPlaying::on_image_clear(uint8_t /*slot*/) {
+    {
+        const std::lock_guard lock(this->pending_mutex_);
+        this->pending_artwork_.clear();
+    }
     if (!this->artwork_.isEmpty()) {
         this->artwork_.clear();
         this->dirty_ = true;
