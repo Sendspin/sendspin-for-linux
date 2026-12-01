@@ -89,7 +89,7 @@ private:
     /// Opens a stream for a format on target_. Caller holds mutex_ and has closed any other.
     bool open_(const Format& format);
     /// Closes the stream and forgets the format. Caller holds mutex_.
-    void close_();
+    void close_(bool owe_remaining = false);
     /// Closes a stream whose queued audio will not be heard, which the player still counts.
     /// Caller holds mutex_.
     void abandon_();

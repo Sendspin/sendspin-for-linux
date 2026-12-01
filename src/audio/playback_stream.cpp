@@ -357,13 +357,18 @@ bool PlaybackStream::open_(const Format& format) {
     return true;
 }
 
-void PlaybackStream::close_() {
+void PlaybackStream::close_(bool owe_remaining) {
     if (this->stream_ != nullptr) {
         const LoopLock loop_lock(this->loop_);
         // Disconnect before destroy, under the loop lock: disconnect waits out on_process()
         pw_stream_disconnect(this->stream_);
         pw_stream_destroy(this->stream_);
         this->stream_ = nullptr;
+    }
+    // Count unread frames only after on_process() has stopped, so none are counted twice
+    if (owe_remaining && this->bytes_per_frame_ != 0) {
+        this->owed_frames_.fetch_add(
+            static_cast<uint32_t>(this->ring_.available() / this->bytes_per_frame_));
     }
     ++this->generation_;
     this->format_ = {};
@@ -376,11 +381,7 @@ void PlaybackStream::close_() {
 }
 
 void PlaybackStream::abandon_() {
-    if (this->bytes_per_frame_ != 0) {
-        this->owed_frames_.fetch_add(
-            static_cast<uint32_t>(this->ring_.available() / this->bytes_per_frame_));
-    }
-    this->close_();
+    this->close_(true);
 }
 
 bool PlaybackStream::alive_() const {
