@@ -83,6 +83,7 @@ QString package_name(const QVersionNumber& version, const QString& os_id, const 
 UpdateInstaller::System UpdateInstaller::this_system() {
     System system{.helper = QStringLiteral(SENDSPIN_UPDATE_HELPER),
                   .pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec")),
+                  .gpgv = QStandardPaths::findExecutable(QStringLiteral("gpgv")),
                   .key = {},
                   .os_id = QSysInfo::productType(),
                   .os_version = QSysInfo::productVersion(),
@@ -167,7 +168,8 @@ bool UpdateInstaller::can_install(const Release& release) const {
     const QString package = this->package_(release);
     return this->probed_ && !this->system_.sandboxed && !this->system_.image_based &&
            this->origin_ == Origin::LOCAL && !this->system_.key.isEmpty() &&
-           !this->system_.pkexec.isEmpty() && QFileInfo::exists(this->system_.helper) &&
+           !this->system_.pkexec.isEmpty() && !this->system_.gpgv.isEmpty() &&
+           QFileInfo::exists(this->system_.helper) &&
            !package.isEmpty() && release.files.contains(package) &&
            release.files.contains(QLatin1String(SUMS)) &&
            release.files.contains(QLatin1String(SIGNATURE));

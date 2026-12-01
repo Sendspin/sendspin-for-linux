@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QFile>
+#include <QStandardPaths>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -129,6 +130,7 @@ struct UpdateMachine {
             .setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         this->system = {.helper = QStringLiteral(SENDSPIN_SOURCE_DIR "/data/install-update"),
                         .pkexec = this->path("pkexec"),
+                        .gpgv = QStandardPaths::findExecutable(QStringLiteral("gpgv")),
                         .key = ReleaseServer::data("key.asc"),
                         .os_id = QStringLiteral("debian"),
                         .os_version = QStringLiteral("13"),
