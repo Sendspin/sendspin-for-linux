@@ -558,6 +558,41 @@ private slots:
         QTRY_VERIFY(!this->events_.get(&ServerEvents::connected));
     }
 
+    void destructorEmitsNoSignals() {
+        QVERIFY(!this->client_id_.isEmpty());
+        ClientPersistence persistence(this->data_dir());
+        auto client = std::make_unique<Client>(this->config_, &persistence);
+        QVERIFY(client->start());
+        this->dial();
+        QTRY_VERIFY(client->is_paired());
+        QTRY_COMPARE(client->state(), Client::State::Connected);
+
+        const auto group = this->server_.default_group();
+        QVERIFY(group.has_value());
+        const server::OpenedInput opened =
+            this->server_.open_input(*group, {.format = {48000, 2, server::SampleFormat::S16}});
+        QCOMPARE(opened.result, server::OpenInputResult::OK);
+        std::vector<int16_t> tone(48000 * 2, 0);
+        size_t written = 0;
+        QTRY_VERIFY(
+            (written += opened.input->write(tone.data() + (written * 2), 48000 - written).frames) ==
+            48000);
+        QTRY_VERIFY(client->player().streaming());
+        QTRY_VERIFY(client->now_playing().playing());
+
+        QSignalSpy state_spy(client.get(), &Client::stateChanged);
+        QSignalSpy streaming_spy(&client->player(), &Player::streamingChanged);
+        QSignalSpy volume_spy(&client->player(), &Player::volumeChanged);
+        QSignalSpy now_playing_spy(&client->now_playing(), &NowPlaying::changed);
+
+        client.reset();
+        QTRY_VERIFY(!this->events_.get(&ServerEvents::connected));
+        QCOMPARE(state_spy.size(), 0);
+        QCOMPARE(streaming_spy.size(), 0);
+        QCOMPARE(volume_spy.size(), 0);
+        QCOMPARE(now_playing_spy.size(), 0);
+    }
+
     // Last: reads what every slot above logged
     void logsNoSecret() {
         QVERIFY(!this->token_.isEmpty());

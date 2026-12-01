@@ -64,6 +64,8 @@ Client::Client(const Config& config, sendspin::SendspinPersistenceProvider* pers
 Client::~Client() {
     // Whoever listens is being torn down with this
     this->blockSignals(true);
+    this->player_.blockSignals(true);
+    this->now_playing_.blockSignals(true);
     this->stop();
 }
 
