@@ -109,8 +109,12 @@ CastFeed::State CastFeed::poll(int64_t now_ns) {
     if (latched || (this->streaming_.load() && !this->has_sound(now_ns))) {
         // A block with sound that arrives right now either starts the next run or loses its
         // first samples to this stop; the poll after it sees the run it left open
+        const int64_t before = this->last_sound_ns_.load();
         this->streaming_.store(false);
         this->input_->stop();
+        if (this->last_sound_ns_.load() == before) {
+            this->streaming_.store(false);
+        }
     }
     return State::OK;
 }
