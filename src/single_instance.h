@@ -18,8 +18,9 @@ public:
     /// @brief Takes the instance lock, or pings the instance that holds it
     /// @param activation_token This launch's XDG_ACTIVATION_TOKEN, handed to the instance so its
     /// window may take the focus on Wayland; empty for none
+    /// @param notify_existing Ping an existing instance when the lock is held (false for CLI/headless)
     /// @return true when this process is the instance and should keep running
-    bool claim(const QByteArray& activation_token = {});
+    bool claim(const QByteArray& activation_token = {}, bool notify_existing = true);
 
 signals:
     /// @brief Another launch found this instance running
