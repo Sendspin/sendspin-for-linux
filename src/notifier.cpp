@@ -97,6 +97,9 @@ Notifier::Notifier(const QString& id, const QString& service, bool portal, QObje
     }
     QDBusConnection::sessionBus().connect(service, PATH, INTERFACE, QStringLiteral("ActionInvoked"),
                                           this, SLOT(onActionInvoked(quint32, QString)));
+    QDBusConnection::sessionBus().connect(service, PATH, INTERFACE,
+                                          QStringLiteral("NotificationClosed"), this,
+                                          SLOT(onNotificationClosed(quint32, quint32)));
     auto* watcher = new QDBusPendingCallWatcher(
         QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(
             service, PATH, INTERFACE, QStringLiteral("GetCapabilities"))),
@@ -111,10 +114,23 @@ Notifier::Notifier(const QString& id, const QString& service, bool portal, QObje
             });
 }
 
+Notifier::~Notifier() {
+    if (this->persistent_ && QDBusConnection::sessionBus().isConnected()) {
+        this->close();
+    }
+}
+
 void Notifier::onActionInvoked(quint32 id, const QString& key) {
     // The signal is broadcast for every app's notifications
     if (id != 0 && id == this->id_) {
         this->invoked(key);
+    }
+}
+
+void Notifier::onNotificationClosed(quint32 id, quint32 /*reason*/) {
+    if (id != 0 && id == this->id_) {
+        this->id_ = 0;
+        this->persistent_ = false;
     }
 }
 
@@ -196,6 +212,7 @@ void Notifier::show_track(const QString& summary, const QString& body, const QIm
 }
 
 void Notifier::send_(const Notice& notice) {
+    this->persistent_ = notice.persistent;
     const QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
         return;
@@ -237,7 +254,7 @@ void Notifier::send_(const Notice& notice) {
                 }
                 if (generation == this->generation_) {
                     this->id_ = reply.value();
-                } else if (this->id_ == 0) {
+                } else if (reply.value() != this->id_) {
                     // Closed, or replaced, before its id was known
                     this->close_notification_(reply.value());
                 }
@@ -252,6 +269,7 @@ void Notifier::close_notification_(quint32 id) {
 }
 
 void Notifier::close() {
+    this->persistent_ = false;
     if (this->portal_) {
         this->remove_from_portal();
         return;
