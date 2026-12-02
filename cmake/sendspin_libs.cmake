@@ -39,6 +39,18 @@ FetchContent_Declare(
     EXCLUDE_FROM_ALL
 )
 
+# sendspin-cpp's WebSocket library, ahead of the v12.0.1 it pins: there a close from one thread as
+# the connection's own thread closes it calls a cleared callback, and the process aborts
+# (IXWebSocket #632, fixed in v13.0.0; sendspin-cpp #288). Drop this once sendspin-cpp pins
+# v13.0.0 or newer.
+FetchContent_Declare(
+    IXWebSocket
+    GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
+    GIT_TAG        3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7  # v13.0.0
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+
 # No release yet, so a main commit
 FetchContent_Declare(
     sendspin_server_cpp
