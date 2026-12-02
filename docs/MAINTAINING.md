@@ -17,8 +17,9 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build && (cd build && cpack -G DEB)   # or RPM
 ```
 
-CI builds all of them on every change, builds the tarball with no network, and installs and
-starts each package in a clean container. To release, set `project(VERSION)` in
+CI builds all of them on every push to `main`, and on a pull request that touches what they
+are made from or carries the `ci:full` label ([DEVELOPING.md](DEVELOPING.md#ci)): it builds the
+tarball with no network, and installs and starts each package in a clean container. To release, set `project(VERSION)` in
 `CMakeLists.txt` and push the tag `v<version>`: the Release workflow attaches the tarball, the
 packages, the Flatpak bundle, the manifest Flathub builds from and `SHA256SUMS` to a draft
 release. Its last job signs `SHA256SUMS` with the repositories' key, once the
@@ -32,12 +33,22 @@ each release needs there.
 The workflows pin their actions by commit and Dependabot moves the pins; the build containers
 are pulled by tag on purpose, so each release is built on its distribution's security updates.
 
+CI's builds compile through ccache, from caches that runs on `main` save: one per build job,
+named `ccache-<job>-<commit>`, the newest of which the next run restores. The Release workflow
+uses none of it, so a release is compiled from its sources alone. GitHub drops the caches used
+least recently once they pass the repository's limit; `gh cache delete --all` empties them, and
+the next run on `main` fills them again.
+
+Branch protection on `main` requires the `CI passed` check alone. The jobs behind it differ
+from one pull request to the next, and one that is skipped reports nothing under its own name,
+so requiring any of them by name would leave routine pull requests waiting.
+
 ## Package repositories
 
 Publishing the release runs the Package repositories workflow: `scripts/package-repos.sh` builds
 apt and dnf repositories from the packages of every published release, signs them, and the
 workflow puts them on GitHub Pages. It can be run by hand too, after a release is deleted or the
-key is replaced. CI builds the same repositories with a key of its own on every change, and
+key is replaced. CI builds the same repositories with a key of its own in its full run, and
 installs and upgrades from them in clean containers (`ci/repo-fixture.sh`, `ci/repo-test.sh`).
 That test sets its machine up by running the README's own install blocks, the ones marked
 `<!-- repo-setup: … -->`, against its fixture: what the README tells a user is what CI installs
@@ -48,7 +59,7 @@ project's packages are published by downloading them into the same directory.
 
 A machine asks for the repository of its own release, `apt/dists/debian13` or `rpm/fedora45`, so
 a release of a distribution has packages only once it is built for: a new Fedora needs an entry
-beside the last one in each matrix of `packages.yml` and in `ci.yml`, its `.rpm` in the files
+beside the last one in each matrix of `packages.yml` and in `build-full` in `ci.yml`, its `.rpm` in the files
 `release.yml` expects, and its name in the README. Its repository appears with the next release
 published after that.
 
