@@ -1,11 +1,16 @@
 # The release's artifacts: the source tarball, built offline; a .deb, .rpm or Arch package for
 # each supported release, installed and started in a clean container; the Flatpak, and the
-# manifest Flathub builds it from (flatpak/FLATHUB.md). CI runs it on every change, the release
-# workflow on a tag.
+# manifest Flathub builds it from (flatpak/FLATHUB.md). CI runs it on every push to main and on
+# the pull requests that ci/tier.sh sends here, the release workflow on a tag.
 name: Packages
 
 on:
   workflow_call:
+    inputs:
+      # CI's compile cache. Never a release's: it builds everything itself
+      cache:
+        type: boolean
+        default: false
     outputs:
       version:
         description: project(VERSION) in CMakeLists.txt
@@ -22,13 +27,21 @@ jobs:
       image: registry.fedoraproject.org/fedora:44
       # unshare -n, below
       options: --cap-add=SYS_ADMIN
+    # On the jobs that use it, not the workflow: Flathub's builder takes CCACHE_DIR for its own
+    env: &ccache
+      # Outside the workspace, where the container and the cache action agree on its path
+      CCACHE_DIR: /ccache
+      CCACHE_MAXSIZE: 300M
+      LAUNCHER: >-
+        ${{ inputs.cache &&
+        '-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache' || '' }}
     outputs:
       version: ${{ steps.vendor.outputs.version }}
     steps:
       - name: Install dependencies
         run: >-
           dnf -y install cmake ninja-build gcc-c++ git patch pkgconf-pkg-config xz util-linux
-          qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
+          qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel ccache
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Vendor
         id: vendor
@@ -37,14 +50,28 @@ jobs:
           tarball=$(scripts/vendor.sh dist)
           version=${tarball#dist/sendspin-for-linux-}
           echo "version=${version%.tar.xz}" >>"$GITHUB_OUTPUT"
-      # In a network namespace with no interfaces: a build that reaches out fails
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.cache
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-source-${{ github.sha }}
+          restore-keys: ccache-source-
+      # In a network namespace with no interfaces: a build that reaches out fails. The cache is
+      # a directory here.
       - name: Build with no network
         run: |
           mkdir offline && tar -xf dist/*.tar.xz -C offline --strip-components=1
+          ccache --zero-stats
           unshare -n sh -c '
             ! getent hosts github.com &&
-            cmake -S offline -B offline/build -G Ninja -DBUILD_TESTING=OFF &&
+            cmake -S offline -B offline/build -G Ninja -DBUILD_TESTING=OFF $LAUNCHER &&
             cmake --build offline/build'
+          ccache --show-stats
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.cache && github.ref == 'refs/heads/main'
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-source-${{ github.sha }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: source
@@ -56,6 +83,7 @@ jobs:
     needs: source
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
+    env: *ccache
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +96,7 @@ jobs:
               apt-get update && apt-get install -y --no-install-recommends
               ca-certificates cmake ninja-build g++ patch pkg-config xz-utils file dpkg-dev
               qt6-base-dev qt6-declarative-dev libpipewire-0.3-dev libavahi-client-dev libssl-dev
-              appstream desktop-file-utils
+              appstream desktop-file-utils ccache
           - name: Ubuntu 26.04
             tag: ubuntu26.04
             image: ubuntu:26.04
@@ -77,7 +105,7 @@ jobs:
               apt-get update && apt-get install -y --no-install-recommends
               ca-certificates cmake ninja-build g++ patch pkg-config xz-utils file dpkg-dev
               qt6-base-dev qt6-declarative-dev libpipewire-0.3-dev libavahi-client-dev libssl-dev
-              appstream desktop-file-utils
+              appstream desktop-file-utils ccache
           - name: Fedora 44
             tag: fedora44
             image: registry.fedoraproject.org/fedora:44
@@ -85,7 +113,7 @@ jobs:
             install: >-
               dnf -y install cmake ninja-build gcc-c++ patch pkgconf-pkg-config xz rpm-build
               qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
-              appstream desktop-file-utils
+              appstream desktop-file-utils ccache
           - name: Fedora 45
             tag: fedora45
             image: registry.fedoraproject.org/fedora:45
@@ -93,18 +121,31 @@ jobs:
             install: >-
               dnf -y install cmake ninja-build gcc-c++ patch pkgconf-pkg-config xz rpm-build
               qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
-              appstream desktop-file-utils
+              appstream desktop-file-utils ccache
     steps:
       - name: Install dependencies
         run: ${{ matrix.install }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: source
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.cache
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-package-${{ matrix.tag }}-${{ github.sha }}
+          restore-keys: ccache-package-${{ matrix.tag }}-
       - name: Build
         run: |
           tar -xf sendspin-for-linux-*.tar.xz --strip-components=1
-          cmake -B build -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          ccache --zero-stats
+          cmake -B build -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $LAUNCHER
           cmake --build build
+          ccache --show-stats
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.cache && github.ref == 'refs/heads/main'
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-package-${{ matrix.tag }}-${{ github.sha }}
       - name: Validate the desktop entries and the metainfo
         run: |
           desktop-file-validate data/*.desktop

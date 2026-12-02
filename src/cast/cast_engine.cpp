@@ -55,7 +55,7 @@ QString settings_path(const std::filesystem::path& data_dir) {
     return QString::fromStdString((data_dir / "cast.ini").string());
 }
 
-bool contains(const std::vector<std::string>& ids, const std::string& id) {
+bool contains(const std::vector<std::string>& ids, std::string_view id) {
     return std::ranges::find(ids, id) != ids.end();
 }
 
@@ -117,11 +117,12 @@ private:
     template <typename Fn>
     void post(Fn fn) {
         CastEngine* engine = this->engine_;
-        // Dropped if the engine's server is gone by the time it runs
+        const uint64_t generation = engine->server_generation_.load();
+        // Dropped if the engine's server is gone or restarted by the time it runs
         QMetaObject::invokeMethod(
             engine,
-            [engine, fn = std::move(fn)] {
-                if (engine->server_) {
+            [engine, generation, fn = std::move(fn)] {
+                if (engine->server_ && engine->server_generation_.load() == generation) {
                     fn(*engine);
                 }
             },
@@ -165,9 +166,11 @@ public:
 
 private:
     void on_client_found(const sendspin::server::DiscoveredClient& client) override {
-        if (!is_own_client(client, this->own_port_, QNetworkInterface::allAddresses())) {
-            this->sink_->on_client_found(client);
+        if (this->own_port_ != 0 && client.port == this->own_port_ &&
+            is_own_client(client, this->own_port_, QNetworkInterface::allAddresses())) {
+            return;
         }
+        this->sink_->on_client_found(client);
     }
     void on_client_lost(const std::string& instance) override {
         this->sink_->on_client_lost(instance);
@@ -274,6 +277,7 @@ void CastEngine::stop() {
     this->release_cast_();
     // Joins the dispatch thread, so no callback runs past here
     this->server_.reset();
+    this->server_generation_.fetch_add(1);
     for (Speaker& speaker : this->speakers_) {
         speaker.listed = false;
         speaker.facts.connected = false;
@@ -871,13 +875,18 @@ void CastEngine::publish_rows_() {
 
     const int added = static_cast<int>(std::ranges::count_if(
         this->speakers_, [](const Speaker& speaker) { return speaker.facts.ticked; }));
-    std::vector<SpeakerRow> rows;
+    QSet<QString> replaced_keys;
     for (const Speaker& speaker : this->speakers_) {
+        if (!speaker.presents_as.isEmpty()) {
+            replaced_keys.insert(speaker.presents_as);
+        }
+    }
+    std::vector<SpeakerRow> rows;
+    rows.reserve(this->speakers_.size());
+    for (const Speaker& speaker : this->speakers_) {
+        const QString key = speaker.key();
         // One row for a speaker and the unknown device that presents itself as it
-        const bool replaced = std::ranges::any_of(
-            this->speakers_,
-            [&speaker](const Speaker& other) { return other.presents_as == speaker.key(); });
-        if (replaced) {
+        if (!replaced_keys.isEmpty() && replaced_keys.contains(key)) {
             continue;
         }
         speaker_menu::Output output;
@@ -888,7 +897,7 @@ void CastEngine::publish_rows_() {
         output.connection = this->connection_of_(speaker);
 
         SpeakerRow row;
-        row.id = speaker.key();
+        row.id = key;
         row.name = speaker.name;
         row.in_group = output.in_group;
         row.plays = output.plays;

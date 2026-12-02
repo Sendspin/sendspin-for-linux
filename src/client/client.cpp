@@ -71,10 +71,15 @@ Client::~Client() {
     this->stop();
 }
 
+void Client::set_player_formats(std::vector<sendspin::AudioSupportedFormatObject> formats) {
+    this->player_.set_formats(std::move(formats));
+}
+
 bool Client::start() {
     if (this->client_.is_started()) {
         return true;
     }
+    this->player_.start();
     if (!this->client_.start()) {
         qCWarning(lc_client, "the Sendspin client did not start");
         return false;
