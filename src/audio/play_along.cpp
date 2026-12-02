@@ -152,6 +152,7 @@ bool PlayAlong::open_() {
 
     // No render() runs yet. What the queue still holds is late by now, and is dropped.
     this->failed_.store(false);
+    this->ramped_gain_ = this->gain_.load(std::memory_order_relaxed);
     this->corrector_.resync();
 
     int err = 0;
