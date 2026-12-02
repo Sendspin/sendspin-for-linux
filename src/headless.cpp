@@ -139,32 +139,13 @@ int run_update(QCoreApplication& qt, const char* version) {
 }  // namespace
 
 void quit_on_signal() {
-    if (signal_fds[0] != -1) {
-        return;
-    }
+    // Not for the processes the app starts, and never a handler that waits
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, signal_fds) != 0) {
         return;
     }
     QCoreApplication* qt = QCoreApplication::instance();
     auto* notifier = new QSocketNotifier(signal_fds[1], QSocketNotifier::Read, qt);
-    QObject::connect(notifier, &QSocketNotifier::activated, qt, [notifier] {
-        notifier->setEnabled(false);
-        char buf[16];
-        while (::read(signal_fds[1], buf, sizeof(buf)) > 0) {}
-        QCoreApplication::quit();
-    });
-    QObject::connect(notifier, &QObject::destroyed, [] {
-        std::signal(SIGINT, SIG_DFL);
-        std::signal(SIGTERM, SIG_DFL);
-        if (signal_fds[0] != -1) {
-            ::close(signal_fds[0]);
-            signal_fds[0] = -1;
-        }
-        if (signal_fds[1] != -1) {
-            ::close(signal_fds[1]);
-            signal_fds[1] = -1;
-        }
-    });
+    QObject::connect(notifier, &QSocketNotifier::activated, qt, &QCoreApplication::quit);
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
 }
