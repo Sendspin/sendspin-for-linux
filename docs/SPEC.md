@@ -654,7 +654,8 @@ which has no track.
   account, no token, no cover image, no lookup of a cover anywhere.
 - **Transport.** Discord's local IPC: the first of `discord-ipc-0`…`9` that answers in
   `$XDG_RUNTIME_DIR`, then in `$XDG_RUNTIME_DIR/app/com.discordapp.Discord/` (Flatpak Discord),
-  in `…/app/com.discordapp.DiscordCanary/` and in `$XDG_RUNTIME_DIR/snap.discord/`. A frame is a little-endian opcode and length, then
+  in `…/app/com.discordapp.DiscordCanary/` and in `$XDG_RUNTIME_DIR/snap.discord/`; with no
+  runtime directory, nowhere. A frame is a little-endian opcode and length, then
   JSON: HANDSHAKE `{v: 1, client_id}`, answered with READY, then `SET_ACTIVITY` frames, each
   with a nonce. Written here on `QLocalSocket`; no Discord library.
 - **Application.** Discord shows an activity under a registered application: "Sendspin",
