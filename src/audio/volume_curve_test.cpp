@@ -2,6 +2,8 @@
 
 #include <QTest>
 
+#include <limits>
+
 class VolumeCurveTest : public QObject {
     Q_OBJECT
 
@@ -27,6 +29,7 @@ private slots:
         // The OS mixer goes past 100 %
         QCOMPARE(amplitude_to_volume(1.5F), 100);
         QCOMPARE(amplitude_to_volume(0.125F), 25);
+        QCOMPARE(amplitude_to_volume(std::numeric_limits<float>::quiet_NaN()), 0);
     }
 };
 

@@ -26,7 +26,8 @@ float next_uniform(uint32_t& state) {
 
 void to_s16_dithered(const float* in, int16_t* out, size_t count, uint32_t& state) {
     for (size_t i = 0; i < count; ++i) {
-        if (in[i] == 0.0F) {
+        // NaN is silence too: it survives the clamp, and has no int16 to be cast to
+        if (in[i] == 0.0F || std::isnan(in[i])) {
             out[i] = 0;
             continue;
         }

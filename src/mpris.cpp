@@ -314,6 +314,10 @@ void Mpris::set_position(const QString& track_id, qint64 position_us) {
 }
 
 void Mpris::set_volume(double volume) {
+    // Any client on the bus may send it, and NaN passes the clamp
+    if (std::isnan(volume)) {
+        return;
+    }
     this->client_.now_playing().send(
         {.command = NowPlaying::Command::VOLUME,
          .volume = static_cast<uint8_t>(std::lround(std::clamp(volume, 0.0, 1.0) * 100.0))});
