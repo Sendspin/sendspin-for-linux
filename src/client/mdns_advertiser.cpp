@@ -203,8 +203,12 @@ void MdnsAdvertiser::publish_(AvahiClient* client) {
     if (this->group_ == nullptr) {
         this->group_ = avahi_entry_group_new(client, &MdnsAdvertiser::on_group_state, this);
         if (this->group_ == nullptr) {
-            qCWarning(lc_mdns, "no avahi entry group: %s",
-                      avahi_strerror(avahi_client_errno(client)));
+            // Tried again on every refresh; said once
+            if (!std::exchange(this->failed_, true)) {
+                qCWarning(lc_mdns, "no avahi entry group: %s",
+                          avahi_strerror(avahi_client_errno(client)));
+            }
+            this->republish_ = true;
             return;
         }
     }
@@ -247,9 +251,26 @@ void MdnsAdvertiser::publish_(AvahiClient* client) {
         result = avahi_entry_group_commit(this->group_);
     }
     if (result < 0) {
-        qCWarning(lc_mdns, "advertising failed: %s", avahi_strerror(result));
+        if (!std::exchange(this->failed_, true)) {
+            qCWarning(lc_mdns, "advertising failed: %s", avahi_strerror(result));
+        }
         avahi_entry_group_reset(this->group_);
+        if (result == AVAHI_ERR_COLLISION) {
+            this->rename_();
+        }
+        this->republish_ = true;
     }
+}
+
+/// Either name may be the taken one, and avahi does not say which
+void MdnsAdvertiser::rename_() {
+    char* name = avahi_alternative_service_name(this->name_.constData());
+    char* host = avahi_alternative_host_name(
+        this->host_name_.first(this->host_name_.size() - 6).constData());
+    this->name_ = name;
+    this->host_name_ = QByteArray(host) + ".local";
+    avahi_free(name);
+    avahi_free(host);
 }
 
 void MdnsAdvertiser::on_client_state(AvahiClient* client, AvahiClientState state, void* data) {
@@ -280,23 +301,18 @@ void MdnsAdvertiser::on_group_state(AvahiEntryGroup* group, AvahiEntryGroupState
     auto* self = static_cast<MdnsAdvertiser*>(data);
     switch (state) {
         case AVAHI_ENTRY_GROUP_ESTABLISHED:
+            self->failed_ = false;
             qCInfo(lc_mdns, "advertising \"%s\" on port %u", self->name_.constData(), self->port_);
             break;
-        case AVAHI_ENTRY_GROUP_COLLISION: {
-            // Either name may be the taken one, and avahi does not say which
-            char* name = avahi_alternative_service_name(self->name_.constData());
-            char* host = avahi_alternative_host_name(
-                self->host_name_.first(self->host_name_.size() - 6).constData());
-            self->name_ = name;
-            self->host_name_ = QByteArray(host) + ".local";
-            avahi_free(name);
-            avahi_free(host);
+        case AVAHI_ENTRY_GROUP_COLLISION:
+            self->rename_();
             self->publish_(avahi_entry_group_get_client(group));
             break;
-        }
         case AVAHI_ENTRY_GROUP_FAILURE:
-            qCWarning(lc_mdns, "advertising failed: %s",
-                      avahi_strerror(avahi_client_errno(avahi_entry_group_get_client(group))));
+            if (!std::exchange(self->failed_, true)) {
+                qCWarning(lc_mdns, "advertising failed: %s",
+                          avahi_strerror(avahi_client_errno(avahi_entry_group_get_client(group))));
+            }
             self->republish_ = true;
             break;
         case AVAHI_ENTRY_GROUP_UNCOMMITED:

@@ -2,8 +2,10 @@
 
 #include "update_checker.h"
 
+#include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QString>
 #include <QStringList>
@@ -47,6 +49,7 @@ public:
     struct System {
         QString helper;  ///< install-update, as the package installed it
         QString pkexec;  ///< empty for none
+        QString gpgv;    ///< empty for none
         QString key;     ///< the signing key the package installed; empty for none
         QString os_id;
         QString os_version;
@@ -63,6 +66,7 @@ public:
     enum class Failure { NONE, DOWNLOAD, SIGNATURE, INSTALL };
 
     explicit UpdateInstaller(System system, QObject* parent = nullptr);
+    ~UpdateInstaller() override;
 
     /// @brief Asks the package manager where the package came from, once. can_install() is
     /// false until it answered.
@@ -105,6 +109,7 @@ signals:
 private:
     QString package_(const Release& release) const;
     void fetch_(const QUrl& url, const QString& name, bool is_package);
+    void abort_downloads_();
     void run_(const QString& program, const QStringList& arguments);
     void on_helper_finished_(int code, QProcess::ExitStatus status);
     void set_state_(State state, Failure failure = Failure::NONE);
@@ -121,6 +126,7 @@ private:
     /// Downloads of this attempt still under way
     int fetching_{0};
     int attempt_{0};
+    QList<QPointer<QNetworkReply>> replies_;
     /// The download, its sums and their signature, as install-update takes them
     QStringList files_;
     std::unique_ptr<QTemporaryDir> dir_;
