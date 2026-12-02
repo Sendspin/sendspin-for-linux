@@ -83,7 +83,8 @@ private slots:
         file.close();
         const PairedServers servers(dir.path().toStdString());
         const QList<PairedServer> list = servers.list();
-        QCOMPARE(list.size(), PairedServers::MAX_SERVERS);
+        // What is there, and none of what the size made up
+        QCOMPARE(list.size(), 1);
         QCOMPARE(list.first().id, "server-a");
     }
 };

@@ -400,12 +400,9 @@ void SettingsModel::allowPairing() {
 QVariantList SettingsModel::paired_servers() const {
     QVariantList list;
     for (const PairedServer& server : this->servers_.list()) {
-        const QString paired_at =
-            server.paired_at.isValid()
-                ? QLocale().toString(server.paired_at.date(), QLocale::ShortFormat)
-                : QString();
-        list.append(QVariantMap{{"name", server.name.isEmpty() ? tr("A server") : server.name},
-                                {"pairedAt", paired_at}});
+        list.append(QVariantMap{
+            {"name", server.name.isEmpty() ? tr("A server") : server.name},
+            {"pairedAt", QLocale().toString(server.paired_at.date(), QLocale::ShortFormat)}});
     }
     return list;
 }
