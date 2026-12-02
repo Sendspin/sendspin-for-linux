@@ -392,41 +392,6 @@ ClockRates Outputs::clock() const {
     return this->clock_;
 }
 
-SinkFormats Outputs::formats(const QByteArray& sink) {
-    static constexpr pw_node_events node_events = [] {
-        pw_node_events table{};
-        table.version = PW_VERSION_NODE_EVENTS;
-        table.param = &Outputs::on_node_param;
-        return table;
-    }();
-
-    if (this->loop_ == nullptr) {
-        return {};
-    }
-    const LoopLock lock(this->loop_);
-    const auto found = std::find_if(this->sinks_.begin(), this->sinks_.end(),
-                                    [&sink](const auto& known) { return known.name == sink; });
-    if (found == this->sinks_.end()) {
-        return {};
-    }
-    auto* node = static_cast<pw_proxy*>(
-        pw_registry_bind(this->registry_, found->id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0));
-    if (node == nullptr) {
-        return {};
-    }
-    SinkFormats formats;
-    spa_hook hook{};
-    pw_node_add_listener(reinterpret_cast<pw_node*>(node), &hook, &node_events, this);
-    this->asked_ = &formats;
-    pw_node_enum_params(reinterpret_cast<pw_node*>(node), 0, SPA_PARAM_EnumFormat, 0, UINT32_MAX,
-                        nullptr);
-    const bool answered = this->sync_(ROUND_TRIP_TIMEOUT_MS);
-    this->asked_ = nullptr;
-    spa_hook_remove(&hook);
-    pw_proxy_destroy(node);
-    return answered ? formats : SinkFormats{};
-}
-
 void Outputs::probe_formats_async(const QByteArray& sink, std::function<void(SinkFormats)> done) {
     static constexpr pw_node_events node_events = [] {
         pw_node_events table{};
@@ -514,6 +479,10 @@ void Outputs::changed_() {
 }
 
 void Outputs::update_target_() {
+    // Half a graph has no default yet: start_async() calls this once it is listed
+    if (this->connecting_) {
+        return;
+    }
     std::optional<QByteArray> target;
     std::vector<OutputSink> choices;
     if (this->loop_ != nullptr) {

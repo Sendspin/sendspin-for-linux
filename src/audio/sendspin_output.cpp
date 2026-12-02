@@ -235,11 +235,8 @@ void SendspinOutput::report_failure_(const QString& reason) {
 }
 
 void SendspinOutput::stop() {
-    ++this->generation_;
     this->retry_.stop();
     this->start_timeout_.stop();
-    this->async_starting_.store(false);
-    this->connected_.store(false);
     if (this->stream_ != nullptr) {
         const LoopLock lock(this->loop_);
         // Disconnect before destroy, under the loop lock: disconnect waits out on_process().
@@ -247,6 +244,10 @@ void SendspinOutput::stop() {
         pw_stream_destroy(this->stream_);
         this->stream_ = nullptr;
     }
+    // After the stream: what its last callbacks queued carries the old generation, and is dropped
+    ++this->generation_;
+    this->async_starting_.store(false);
+    this->connected_.store(false);
     if (this->loop_ != nullptr) {
         pw_thread_loop_destroy(this->loop_);
         this->loop_ = nullptr;

@@ -94,10 +94,8 @@ public:
 
     ClockRates clock() const;
 
-    /// @brief Asks an output what it plays. Waits for the answer, briefly; empty without one.
-    SinkFormats formats(const QByteArray& sink);
-    /// @brief Non-blocking formats() for the UI thread: invokes done with the probed formats (or
-    /// empty on failure/timeout).
+    /// @brief Asks an output what it plays, without waiting: done gets the answer, or nothing
+    /// known when there is none in time.
     void probe_formats_async(const QByteArray& sink, std::function<void(SinkFormats)> done);
 
 signals:
@@ -172,7 +170,7 @@ private:
     bool synced_{false};
     bool core_failed_{false};
     bool async_starting_{false};
-    SinkFormats* asked_{nullptr};  ///< where formats() / probe_formats_async() collects its answer
+    SinkFormats* asked_{nullptr};  ///< where probe_formats_async() collects its answer
     pw_proxy* probe_node_{nullptr};
     spa_hook probe_hook_{};
     int probe_sync_seq_{0};

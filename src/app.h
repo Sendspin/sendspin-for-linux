@@ -36,8 +36,9 @@ public:
     explicit App(const std::filesystem::path& data_dir, QObject* parent = nullptr);
     ~App() override;
 
-    /// @brief Creates the Sendspin output and starts the cast engine and the client. Each may
-    /// fail without the others: the app runs on with what works.
+    /// @brief Creates the Sendspin output and lists PipeWire's outputs, without waiting; the
+    /// client and the cast engine start once the player's formats are known, or known to be
+    /// unknown. Each may fail without the others: the app runs on with what works.
     void start();
 
     QMenu* menu() {
@@ -115,7 +116,7 @@ private:
 
     // The provider outlives the client that uses it
     ClientPersistence client_persistence_;
-    // Before the client, which is created with what the outputs play
+    // Before the client, whose player is given what the outputs play
     Outputs outputs_;
     Client client_;
     Mpris mpris_;
