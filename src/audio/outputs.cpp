@@ -125,7 +125,19 @@ Outputs::Outputs(QByteArray own_sink, QObject* parent)
     : QObject(parent), own_sink_(std::move(own_sink)) {
     pw_init(nullptr, nullptr);
     this->retry_.setInterval(RETRY_INTERVAL);
-    connect(&this->retry_, &QTimer::timeout, this, &Outputs::start);
+    connect(&this->retry_, &QTimer::timeout, this, &Outputs::start_async);
+    this->sync_timeout_.setSingleShot(true);
+    this->sync_timeout_.setInterval(ROUND_TRIP_TIMEOUT_MS);
+    connect(&this->sync_timeout_, &QTimer::timeout, this,
+            [this] { this->on_async_failed_(this->generation_.load()); });
+    this->probe_timeout_.setSingleShot(true);
+    this->probe_timeout_.setInterval(ROUND_TRIP_TIMEOUT_MS);
+    connect(&this->probe_timeout_, &QTimer::timeout, this, [this] {
+        this->cancel_probe_();
+        if (auto done = std::exchange(this->probe_done_, {})) {
+            done({});
+        }
+    });
 }
 
 Outputs::~Outputs() {
@@ -133,9 +145,7 @@ Outputs::~Outputs() {
     pw_deinit();
 }
 
-bool Outputs::start() {
-    this->stop();
-
+bool Outputs::connect_core_() {
     // Static: the listeners keep the pointers. Zeroed then assigned: the structs grow.
     static constexpr pw_core_events core_events = [] {
         pw_core_events table{};
@@ -152,26 +162,37 @@ bool Outputs::start() {
         return table;
     }();
 
-    bool listed = false;
     this->loop_ = pw_thread_loop_new("sendspin-outputs", nullptr);
-    if (this->loop_ != nullptr && pw_thread_loop_start(this->loop_) >= 0) {
+    if (this->loop_ == nullptr || pw_thread_loop_start(this->loop_) < 0) {
+        return false;
+    }
+    const LoopLock lock(this->loop_);
+    this->context_ = pw_context_new(pw_thread_loop_get_loop(this->loop_), nullptr, 0);
+    if (this->context_ != nullptr) {
+        // A session manager gives a sandboxed client that isn't a manager no write on the
+        // metadata, and the default output is set there (flatpak/FLATHUB.md)
+        this->core_ = pw_context_connect(
+            this->context_, pw_properties_new(PW_KEY_MEDIA_CATEGORY, "Manager", nullptr), 0);
+    }
+    if (this->core_ != nullptr) {
+        pw_core_add_listener(this->core_, &this->core_hook_, &core_events, this);
+        this->registry_ = pw_core_get_registry(this->core_, PW_VERSION_REGISTRY, 0);
+    }
+    if (this->registry_ == nullptr) {
+        return false;
+    }
+    pw_registry_add_listener(this->registry_, &this->registry_hook_, &registry_events, this);
+    return true;
+}
+
+bool Outputs::start() {
+    this->stop();
+    ++this->generation_;
+
+    bool listed = false;
+    if (this->connect_core_()) {
         const LoopLock lock(this->loop_);
-        this->context_ = pw_context_new(pw_thread_loop_get_loop(this->loop_), nullptr, 0);
-        if (this->context_ != nullptr) {
-            // A session manager gives a sandboxed client that isn't a manager no write on the
-            // metadata, and the default output is set there (flatpak/FLATHUB.md)
-            this->core_ = pw_context_connect(
-                this->context_, pw_properties_new(PW_KEY_MEDIA_CATEGORY, "Manager", nullptr), 0);
-        }
-        if (this->core_ != nullptr) {
-            pw_core_add_listener(this->core_, &this->core_hook_, &core_events, this);
-            this->registry_ = pw_core_get_registry(this->core_, PW_VERSION_REGISTRY, 0);
-        }
-        if (this->registry_ != nullptr) {
-            pw_registry_add_listener(this->registry_, &this->registry_hook_, &registry_events,
-                                     this);
-            listed = this->sync_(ROUND_TRIP_TIMEOUT_MS);
-        }
+        listed = this->sync_(ROUND_TRIP_TIMEOUT_MS);
     }
     if (!listed) {
         this->stop();
@@ -183,11 +204,66 @@ bool Outputs::start() {
     return true;
 }
 
-void Outputs::stop() {
+void Outputs::start_async() {
+    this->stop();
+    ++this->generation_;
+
+    if (!this->connect_core_()) {
+        this->stop();
+        this->retry_.start();
+        emit this->startFailed();
+        return;
+    }
+    this->connecting_ = true;
+    {
+        const LoopLock lock(this->loop_);
+        this->synced_ = false;
+        this->core_failed_ = false;
+        this->async_starting_ = true;
+        this->sync_seq_ = pw_core_sync(this->core_, PW_ID_CORE, 0);
+    }
+    this->sync_timeout_.start();
+}
+
+void Outputs::on_async_synced_(uint64_t generation) {
+    if (generation != this->generation_.load() || !this->connecting_) {
+        return;
+    }
+    this->connecting_ = false;
+    this->sync_timeout_.stop();
     this->retry_.stop();
+    this->update_target_();
+    emit this->ready();
+}
+
+void Outputs::on_async_failed_(uint64_t generation) {
+    if (generation != this->generation_.load() || !this->connecting_) {
+        return;
+    }
+    this->stop();
+    this->update_target_();
+    this->retry_.start();
+    emit this->startFailed();
+}
+
+void Outputs::stop() {
+    ++this->generation_;
+    this->retry_.stop();
+    this->sync_timeout_.stop();
+    this->probe_timeout_.stop();
+    this->connecting_ = false;
+    this->probe_done_ = {};
     if (this->loop_ != nullptr) {
         {
             const LoopLock lock(this->loop_);
+            this->async_starting_ = false;
+            this->core_failed_ = false;
+            if (this->probe_node_ != nullptr) {
+                this->asked_ = nullptr;
+                spa_hook_remove(&this->probe_hook_);
+                pw_proxy_destroy(this->probe_node_);
+                this->probe_node_ = nullptr;
+            }
             unbind_metadata_(this->default_metadata_);
             unbind_metadata_(this->settings_metadata_);
             if (this->registry_ != nullptr) {
@@ -316,7 +392,7 @@ ClockRates Outputs::clock() const {
     return this->clock_;
 }
 
-SinkFormats Outputs::formats(const QByteArray& sink) {
+void Outputs::probe_formats_async(const QByteArray& sink, std::function<void(SinkFormats)> done) {
     static constexpr pw_node_events node_events = [] {
         pw_node_events table{};
         table.version = PW_VERSION_NODE_EVENTS;
@@ -324,39 +400,73 @@ SinkFormats Outputs::formats(const QByteArray& sink) {
         return table;
     }();
 
-    if (this->loop_ == nullptr) {
-        return {};
+    this->cancel_probe_();
+    if (!this->connected()) {
+        if (done) {
+            done({});
+        }
+        return;
     }
-    const LoopLock lock(this->loop_);
-    const auto found = std::find_if(this->sinks_.begin(), this->sinks_.end(),
-                                    [&sink](const auto& known) { return known.name == sink; });
-    if (found == this->sinks_.end()) {
-        return {};
+    bool started = false;
+    {
+        const LoopLock lock(this->loop_);
+        const auto found = std::find_if(this->sinks_.begin(), this->sinks_.end(),
+                                        [&sink](const auto& known) { return known.name == sink; });
+        if (found != this->sinks_.end()) {
+            this->probe_node_ = static_cast<pw_proxy*>(pw_registry_bind(
+                this->registry_, found->id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0));
+            if (this->probe_node_ != nullptr) {
+                this->probe_formats_ = {};
+                pw_node_add_listener(reinterpret_cast<pw_node*>(this->probe_node_),
+                                     &this->probe_hook_, &node_events, this);
+                this->asked_ = &this->probe_formats_;
+                pw_node_enum_params(reinterpret_cast<pw_node*>(this->probe_node_), 0,
+                                    SPA_PARAM_EnumFormat, 0, UINT32_MAX, nullptr);
+                this->probe_sync_seq_ = pw_core_sync(this->core_, PW_ID_CORE, 0);
+                started = true;
+            }
+        }
     }
-    auto* node = static_cast<pw_proxy*>(
-        pw_registry_bind(this->registry_, found->id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0));
-    if (node == nullptr) {
-        return {};
+    if (!started) {
+        if (done) {
+            done({});
+        }
+        return;
     }
-    SinkFormats formats;
-    spa_hook hook{};
-    pw_node_add_listener(reinterpret_cast<pw_node*>(node), &hook, &node_events, this);
-    this->asked_ = &formats;
-    pw_node_enum_params(reinterpret_cast<pw_node*>(node), 0, SPA_PARAM_EnumFormat, 0, UINT32_MAX,
-                        nullptr);
-    const bool answered = this->sync_(ROUND_TRIP_TIMEOUT_MS);
-    this->asked_ = nullptr;
-    spa_hook_remove(&hook);
-    pw_proxy_destroy(node);
-    return answered ? formats : SinkFormats{};
+    this->probe_done_ = std::move(done);
+    this->probe_timeout_.start();
+}
+
+void Outputs::on_probe_done_(uint64_t generation, SinkFormats formats) {
+    if (generation != this->generation_.load()) {
+        return;
+    }
+    this->probe_timeout_.stop();
+    if (auto done = std::exchange(this->probe_done_, {})) {
+        done(std::move(formats));
+    }
+}
+
+void Outputs::cancel_probe_() {
+    this->probe_timeout_.stop();
+    if (this->loop_ != nullptr) {
+        const LoopLock lock(this->loop_);
+        if (this->probe_node_ != nullptr) {
+            this->asked_ = nullptr;
+            spa_hook_remove(&this->probe_hook_);
+            pw_proxy_destroy(this->probe_node_);
+            this->probe_node_ = nullptr;
+        }
+    }
 }
 
 bool Outputs::sync_(int timeout_ms) {
     this->synced_ = false;
+    this->core_failed_ = false;
     this->sync_seq_ = pw_core_sync(this->core_, PW_ID_CORE, 0);
     timespec deadline{};
     pw_thread_loop_get_time(this->loop_, &deadline, static_cast<int64_t>(timeout_ms) * 1000 * 1000);
-    while (!this->synced_) {
+    while (!this->synced_ && !this->core_failed_) {
         if (pw_thread_loop_timed_wait_full(this->loop_, &deadline) != 0) {
             break;
         }
@@ -369,6 +479,10 @@ void Outputs::changed_() {
 }
 
 void Outputs::update_target_() {
+    // Half a graph has no default yet: start_async() calls this once it is listed
+    if (this->connecting_) {
+        return;
+    }
     std::optional<QByteArray> target;
     std::vector<OutputSink> choices;
     if (this->loop_ != nullptr) {
@@ -392,10 +506,18 @@ void Outputs::lost_() {
     if (this->loop_ == nullptr) {
         return;
     }
+    const bool was_connecting = this->connecting_;
+    auto probe_done = std::exchange(this->probe_done_, {});
     qCWarning(lc_outputs, "PipeWire went away");
     this->stop();
     this->update_target_();
     this->retry_.start();
+    if (was_connecting) {
+        emit this->startFailed();
+    }
+    if (probe_done) {
+        probe_done({});
+    }
 }
 
 void Outputs::bind_metadata_(Metadata& metadata, uint32_t id, bool settings) {
@@ -484,16 +606,51 @@ void Outputs::on_global_remove(void* data, uint32_t id) {
 
 void Outputs::on_core_done(void* data, uint32_t id, int seq) {
     auto* self = static_cast<Outputs*>(data);
-    if (id == PW_ID_CORE && seq == self->sync_seq_) {
+    if (id != PW_ID_CORE) {
+        return;
+    }
+    if (seq == self->sync_seq_) {
         self->synced_ = true;
         pw_thread_loop_signal(self->loop_, false);
+        if (self->async_starting_) {
+            self->async_starting_ = false;
+            const uint64_t generation = self->generation_.load();
+            QMetaObject::invokeMethod(
+                self, [self, generation] { self->on_async_synced_(generation); },
+                Qt::QueuedConnection);
+        }
+    }
+    if (self->probe_node_ != nullptr && seq == self->probe_sync_seq_) {
+        SinkFormats formats = std::move(self->probe_formats_);
+        self->probe_formats_ = {};
+        self->asked_ = nullptr;
+        spa_hook_remove(&self->probe_hook_);
+        pw_proxy_destroy(self->probe_node_);
+        self->probe_node_ = nullptr;
+        const uint64_t generation = self->generation_.load();
+        QMetaObject::invokeMethod(
+            self,
+            [self, generation, formats = std::move(formats)]() mutable {
+                self->on_probe_done_(generation, std::move(formats));
+            },
+            Qt::QueuedConnection);
     }
 }
 
 void Outputs::on_core_error(void* data, uint32_t id, int /*seq*/, int res, const char* message) {
     auto* self = static_cast<Outputs*>(data);
     if (id == PW_ID_CORE && res == -EPIPE) {
-        QMetaObject::invokeMethod(self, &Outputs::lost_, Qt::QueuedConnection);
+        self->core_failed_ = true;
+        pw_thread_loop_signal(self->loop_, false);
+        const uint64_t generation = self->generation_.load();
+        QMetaObject::invokeMethod(
+            self,
+            [self, generation] {
+                if (generation == self->generation_.load()) {
+                    self->lost_();
+                }
+            },
+            Qt::QueuedConnection);
     } else {
         // A write that is refused still returns success: this is all that tells of it
         qCWarning(lc_outputs, "PipeWire reported an error: %s", message);
