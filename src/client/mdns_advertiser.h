@@ -74,6 +74,8 @@ private:
     void refresh_();
     void connect_();
     void publish_(AvahiClient* client);
+    /// Poll thread, or under its lock
+    void rename_();
 
     QTimer refresh_timer_;
     AvahiThreadedPoll* poll_{nullptr};
@@ -89,5 +91,6 @@ private:
     uint16_t port_{0};
     QList<Announcement> announcements_;
     bool republish_{false};  ///< the group failed; publish again on the next refresh
+    bool failed_{false};     ///< said so, and has not advertised since
     bool warned_{false};     ///< said once that avahi is unavailable
 };

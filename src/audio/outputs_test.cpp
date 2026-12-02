@@ -5,6 +5,7 @@
 
 #include <QProcess>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTest>
 
 namespace {
@@ -74,11 +75,18 @@ private slots:
         QVERIFY(outputs.start());
         QVERIFY(outputs.clock().rate != 0);
         // Its own output is in the graph, and asked what it plays
-        const SinkFormats formats = outputs.formats("sendspin-test-outputs");
-        QVERIFY(formats.known());
-        QVERIFY(formats.plays(SendspinOutput::RATE));
-        QVERIFY(formats.over_16_bit);
-        QVERIFY(!outputs.formats("no-such-output").known());
+        std::optional<SinkFormats> formats;
+        outputs.probe_formats_async("sendspin-test-outputs",
+                                    [&formats](SinkFormats probed) { formats = probed; });
+        QTRY_VERIFY(formats.has_value());
+        QVERIFY(formats->known());
+        QVERIFY(formats->plays(SendspinOutput::RATE));
+        QVERIFY(formats->over_16_bit);
+        // Answered at once
+        std::optional<SinkFormats> none;
+        outputs.probe_formats_async("no-such-output",
+                                    [&none](SinkFormats probed) { none = probed; });
+        QVERIFY(none.has_value() && !none->known());
         // Whatever else there is, the target is never that one
         QVERIFY(outputs.target() != std::optional<QByteArray>("sendspin-test-outputs"));
 
@@ -178,6 +186,30 @@ private slots:
         QVERIFY(outputs.start());
         QVERIFY(!outputs.set_own_default(true));
         QCOMPARE(outputs.configured_default(), "");
+    }
+
+    void startsAndProbesFormatsAsynchronously() {
+        SendspinOutput own(nullptr, "sendspin-test-async");
+        QString error;
+        if (!own.start(&error)) {
+            SKIP_UNLESS_REQUIRED(qPrintable(QStringLiteral("no PipeWire daemon: ") + error));
+        }
+        Outputs outputs("sendspin-test-async");
+        QSignalSpy ready(&outputs, &Outputs::ready);
+        QSignalSpy failed(&outputs, &Outputs::startFailed);
+        QVERIFY(!outputs.connected());
+        outputs.start_async();
+        QTRY_COMPARE(ready.count(), 1);
+        QVERIFY(failed.isEmpty());
+        QVERIFY(outputs.connected());
+
+        // An answer, not the timeout's nothing
+        std::optional<SinkFormats> formats;
+        outputs.probe_formats_async("sendspin-test-async",
+                                    [&formats](SinkFormats probed) { formats = probed; });
+        QTRY_VERIFY(formats.has_value());
+        QVERIFY(formats->known());
+        QVERIFY(formats->plays(SendspinOutput::RATE));
     }
 };
 

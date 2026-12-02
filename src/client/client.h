@@ -16,7 +16,8 @@
 
 /// @brief This PC as a Sendspin client: one sendspin-cpp client that a server (Music Assistant)
 /// finds over mDNS, connects to and pairs with, and the roles it has there. Each role is a member
-/// that adds itself to the library client. The one connection owns them all.
+/// that adds itself to the library client, the player in start(), once its formats are known.
+/// The one connection owns them all.
 ///
 /// Signals are emitted from the event loop, never from inside a library callback, so a slot may
 /// call anything here.
@@ -57,6 +58,9 @@ public:
     Client(const Config& config, sendspin::SendspinPersistenceProvider* persistence,
            QObject* parent = nullptr);
     ~Client() override;
+
+    /// @brief Sets the player formats before the first start()
+    void set_player_formats(std::vector<sendspin::AudioSupportedFormatObject> formats);
 
     /// @brief Starts listening for servers and advertising. The first start creates the identity.
     bool start();

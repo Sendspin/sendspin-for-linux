@@ -39,8 +39,9 @@ ColumnLayout {
         valueRole: "name"
         currentIndex: {
             const outputs = page.settings.outputs
+            const chosen = page.settings.output
             for (let i = 0; i < outputs.length; i++) {
-                if (outputs[i].name === page.settings.output)
+                if (outputs[i].name === chosen)
                     return i
             }
             return 0

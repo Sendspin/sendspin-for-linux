@@ -49,6 +49,7 @@ public:
     struct System {
         QString helper;  ///< install-update, as the package installed it
         QString pkexec;  ///< empty for none
+        QString gpgv;    ///< empty for none
         QString key;     ///< the signing key the package installed; empty for none
         QString os_id;
         QString os_version;

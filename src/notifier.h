@@ -18,6 +18,7 @@ public:
     /// @param service the bus name of a test's stand-in
     /// @param portal it is the portal, not org.freedesktop.Notifications
     Notifier(const QString& id, const QString& service, bool portal, QObject* parent = nullptr);
+    ~Notifier() override;
 
     /// @brief Shows a notification in place of the one showing
     /// @param persistent stays until close() or the user dismisses it; otherwise it goes after a
@@ -40,6 +41,7 @@ signals:
 
 private slots:
     void onActionInvoked(quint32 id, const QString& key);
+    void onNotificationClosed(quint32 id, quint32 reason);
     void onPortalActionInvoked(const QString& id, const QString& action,
                                const QVariantList& parameter);
 
