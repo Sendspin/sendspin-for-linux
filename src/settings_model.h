@@ -210,6 +210,8 @@ private:
     UpdateInstaller& installer_;
     /// The name the client started with
     const QString running_name_;
+    const QString default_device_name_;
+    QString device_name_;
 
     QString pairing_id_;
     QString pairing_name_;
