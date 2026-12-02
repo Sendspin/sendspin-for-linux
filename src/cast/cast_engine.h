@@ -206,6 +206,7 @@ private:
     void update_input_(int64_t now_ns);
     void update_local_(int64_t now_ns);
     void refresh_local_();
+    void pace_(int64_t now_ns);
     void publish_rows_();
     void release_cast_();
     void send_group_levels_();

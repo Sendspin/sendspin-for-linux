@@ -56,7 +56,7 @@ Each keeps its own license file.
 | [libopus](https://github.com/xiph/opus), in micro-opus | v1.6.1 | BSD-3-Clause | `third_party/fetched/micro_opus/lib/opus` |
 | [micro-ogg-demuxer](https://github.com/esphome-libs/micro-ogg-demuxer), in micro-flac and micro-opus | v1.2.1 and v1.2.0 | Apache-2.0 | `lib/micro-ogg-demuxer` in each |
 | [pffft](https://github.com/marton78/pffft) | `aa16fd3` | BSD-style (FFTPACK license) | `third_party/fetched/pffft` |
-| [IXWebSocket](https://github.com/machinezone/IXWebSocket) | v12.0.1 | BSD-3-Clause | `third_party/fetched/ixwebsocket` |
+| [IXWebSocket](https://github.com/machinezone/IXWebSocket) | v13.0.0 | BSD-3-Clause | `third_party/fetched/ixwebsocket` |
 
 sendspin-server-cpp vendors more itself, micro-resampler and stb among it: its own `NOTICES.md`
 lists them.

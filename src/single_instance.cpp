@@ -25,9 +25,14 @@ SingleInstance::SingleInstance(const QString& dir, QObject* parent)
     });
 }
 
-bool SingleInstance::claim(const QByteArray& activation_token) {
+bool SingleInstance::claim(const QByteArray& activation_token, bool notify_existing) {
     if (!this->lock_.tryLock()) {
-        if (!this->ping(activation_token)) {
+        if (this->lock_.error() != QLockFile::LockFailedError) {
+            qCWarning(lc_instance, "cannot take the instance lock (error %d)",
+                      static_cast<int>(this->lock_.error()));
+            return false;
+        }
+        if (notify_existing && !this->ping(activation_token)) {
             qCWarning(lc_instance, "another instance holds the lock but does not answer");
         }
         return false;

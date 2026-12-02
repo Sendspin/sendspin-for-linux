@@ -97,6 +97,9 @@ Notifier::Notifier(const QString& id, const QString& service, bool portal, QObje
     }
     QDBusConnection::sessionBus().connect(service, PATH, INTERFACE, QStringLiteral("ActionInvoked"),
                                           this, SLOT(onActionInvoked(quint32, QString)));
+    QDBusConnection::sessionBus().connect(service, PATH, INTERFACE,
+                                          QStringLiteral("NotificationClosed"), this,
+                                          SLOT(onNotificationClosed(quint32, quint32)));
     auto* watcher = new QDBusPendingCallWatcher(
         QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(
             service, PATH, INTERFACE, QStringLiteral("GetCapabilities"))),
@@ -111,10 +114,24 @@ Notifier::Notifier(const QString& id, const QString& service, bool portal, QObje
             });
 }
 
+Notifier::~Notifier() {
+    // A pairing code never expires: left showing, it would outlive the app
+    if (QDBusConnection::sessionBus().isConnected()) {
+        this->close();
+    }
+}
+
 void Notifier::onActionInvoked(quint32 id, const QString& key) {
     // The signal is broadcast for every app's notifications
     if (id != 0 && id == this->id_) {
         this->invoked(key);
+    }
+}
+
+void Notifier::onNotificationClosed(quint32 id, quint32 /*reason*/) {
+    // Gone, so not one to replace
+    if (id != 0 && id == this->id_) {
+        this->id_ = 0;
     }
 }
 
@@ -237,7 +254,7 @@ void Notifier::send_(const Notice& notice) {
                 }
                 if (generation == this->generation_) {
                     this->id_ = reply.value();
-                } else if (this->id_ == 0) {
+                } else if (reply.value() != this->id_) {
                     // Closed, or replaced, before its id was known
                     this->close_notification_(reply.value());
                 }
