@@ -26,9 +26,11 @@ namespace {
 
 constexpr const char* STREAM_NAME = "Sendspin";
 
-/// What the ring holds; the graph is asked for a third of it per cycle
+/// Target buffering for the latency hint; the graph is asked for a third of it per cycle
 constexpr uint32_t RING_MS = 80;
-constexpr size_t MIN_RING_FRAMES = 1024;
+constexpr size_t MIN_LATENCY_FRAMES = 1024;
+/// PipeWire's default max quantum (8192): the ring must hold at least one full cycle
+constexpr size_t MIN_RING_FRAMES = 8192;
 constexpr size_t RING_QUANTA = 3;
 
 constexpr int OPEN_TIMEOUT_MS = 500;
@@ -56,6 +58,11 @@ spa_audio_format sample_format_for(uint8_t bits) {
 
 size_t ring_frames(uint32_t rate) {
     return std::max<size_t>(static_cast<size_t>(rate) * RING_MS / 1000, MIN_RING_FRAMES);
+}
+
+size_t latency_frames(uint32_t rate) {
+    return std::max<size_t>(static_cast<size_t>(rate) * RING_MS / 1000, MIN_LATENCY_FRAMES) /
+           RING_QUANTA;
 }
 
 int64_t now_us() {
@@ -258,6 +265,8 @@ bool PlaybackStream::open_(const Format& format) {
 
     // The format and the ring change here, while no process callback can run
     ++this->generation_;
+    this->gain_sets_.fetch_add(1);
+    this->mute_sets_.fetch_add(1);
     this->format_ = format;
     this->bytes_per_frame_ = static_cast<size_t>(format.channels) * (format.bits / 8U);
     const size_t frames = ring_frames(format.rate);
@@ -278,7 +287,7 @@ bool PlaybackStream::open_(const Format& format) {
     // would come back in as this PC's input. node.dont-move keeps a mixer's "move this stream" from
     // doing the same. No restored volume or target: both are set from here.
     const std::string latency =
-        std::to_string(frames / RING_QUANTA) + "/" + std::to_string(format.rate);
+        std::to_string(latency_frames(format.rate)) + "/" + std::to_string(format.rate);
     pw_properties* props = pw_properties_new(
         PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback", PW_KEY_MEDIA_ROLE, "Music",
         PW_KEY_APP_NAME, STREAM_NAME, PW_KEY_APP_ID, APP_ID, PW_KEY_NODE_NAME,
@@ -381,6 +390,8 @@ void PlaybackStream::close_(bool owe_remaining) {
             static_cast<uint32_t>(this->ring_.available() / this->bytes_per_frame_));
     }
     ++this->generation_;
+    this->gain_sets_.fetch_add(1);
+    this->mute_sets_.fetch_add(1);
     this->format_ = {};
     this->bytes_per_frame_ = 0;
     this->ring_.reset(0);
@@ -476,17 +487,19 @@ void PlaybackStream::on_control_info(void* data, uint32_t id, const pw_stream_co
         for (uint32_t i = 0; i < control->n_values; i++) {
             gain += control->values[i] / static_cast<float>(control->n_values);
         }
-        if (reported) {
-            self->reported_gain_.store(gain);
-        }
+        const float prev_reported =
+            reported ? self->reported_gain_.exchange(gain) : self->reported_gain_.load();
         // What is wanted is taken, echo or not: a set that changes nothing has no echo
         const bool echo = reported && self->gain_echoes_.take(gain);
-        if (echo || (reported && std::abs(gain - self->gain_.load()) < GAIN_EPSILON)) {
-            self->gain_applied_.store(true);
-        } else if (!self->gain_applied_.load()) {
-            // The volume it was born with
-            self->apply_gain_();
-        } else if (reported && !self->gain_echoes_.awaited()) {
+        if (!self->gain_applied_.load()) {
+            if (echo || (reported && std::abs(gain - self->gain_.load()) < GAIN_EPSILON)) {
+                self->gain_applied_.store(true);
+            } else {
+                // The volume it was born with
+                self->apply_gain_();
+            }
+        } else if (reported && !echo && !self->gain_echoes_.awaited() &&
+                   std::abs(gain - prev_reported) >= GAIN_EPSILON) {
             // The mixer's doing
             const uint32_t sets = self->gain_sets_.load();
             QMetaObject::invokeMethod(
@@ -501,13 +514,15 @@ void PlaybackStream::on_control_info(void* data, uint32_t id, const pw_stream_co
         }
     } else if (id == SPA_PROP_mute && control->n_values != 0) {
         const bool muted = control->values[0] >= 0.5F;
-        self->reported_muted_.store(muted);
+        const bool prev_reported = self->reported_muted_.exchange(muted);
         const bool echo = self->mute_echoes_.take(muted ? 1.0F : 0.0F);
-        if (echo || muted == self->muted_.load()) {
-            self->mute_applied_.store(true);
-        } else if (!self->mute_applied_.load()) {
-            self->apply_mute_();
-        } else if (!self->mute_echoes_.awaited()) {
+        if (!self->mute_applied_.load()) {
+            if (echo || muted == self->muted_.load()) {
+                self->mute_applied_.store(true);
+            } else {
+                self->apply_mute_();
+            }
+        } else if (!echo && !self->mute_echoes_.awaited() && muted != prev_reported) {
             const uint32_t sets = self->mute_sets_.load();
             QMetaObject::invokeMethod(
                 self,

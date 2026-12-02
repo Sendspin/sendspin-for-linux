@@ -51,6 +51,9 @@ public:
     /// later, is retried every 2 s until stop().
     /// @param error Set to the reason on failure, if given.
     bool start(QString* error = nullptr);
+    /// @brief Non-blocking start for the UI thread: connects on PipeWire's thread, emits started()
+    /// once the graph takes the node, and retries every 2 s on failure or loss until stop().
+    void start_async();
     void stop();
 
     const QByteArray& node_name() const {
@@ -90,6 +93,7 @@ public:
     void set_latency(int64_t latency_ns);
 
 signals:
+    void started();
     void rateChanged(quint32 rate);
     void volumeChanged(float volume);
     void mutedChanged(bool muted);
@@ -97,6 +101,11 @@ signals:
     void lost(const QString& reason);
 
 private:
+    bool connect_stream_(QString* error);
+    void on_async_started_(uint64_t generation);
+    void on_async_failed_(uint64_t generation, const QString& reason);
+    void report_failure_(const QString& reason);
+
     static void on_state_changed(void* data, pw_stream_state old, pw_stream_state state,
                                  const char* error);
     static void on_param_changed(void* data, uint32_t id, const spa_pod* param);
@@ -112,7 +121,11 @@ private:
     pw_thread_loop* loop_{nullptr};
     pw_stream* stream_{nullptr};
     QTimer retry_;
+    QTimer start_timeout_;
+    bool failing_{false};  ///< a failed start_async() was reported and none has succeeded since
+    std::atomic<uint64_t> generation_{0};
     std::atomic<int> state_{PW_STREAM_STATE_UNCONNECTED};
+    std::atomic<bool> async_starting_{false};
     std::atomic<bool> connected_{false};  ///< taken by the graph, so losing it is reported
     std::atomic<uint32_t> rate_{0};
     std::atomic<uint64_t> untimed_blocks_{0};

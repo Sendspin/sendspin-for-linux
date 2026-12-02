@@ -227,6 +227,9 @@ ArtworkFile::~ArtworkFile() {
 }
 
 QString ArtworkFile::set(const QByteArray& image) {
+    if (image == this->last_image_) {
+        return this->url_;
+    }
     QString path;
     if (!image.isEmpty()) {
         const QByteArray hash = QCryptographicHash::hash(image, QCryptographicHash::Sha256);
@@ -247,7 +250,10 @@ QString ArtworkFile::set(const QByteArray& image) {
         }
         this->path_ = path;
     }
-    return path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString();
+    // Not one whose file could not be written: the next change tries again
+    this->last_image_ = path.isEmpty() ? QByteArray() : image;
+    this->url_ = path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString();
+    return this->url_;
 }
 
 Mpris::Mpris(Client& client, const QString& art_dir, const QString& instance, QObject* parent)

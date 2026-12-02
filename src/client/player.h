@@ -16,11 +16,16 @@ class Player : public QObject, private sendspin::PlayerRoleListener {
     Q_OBJECT
 
 public:
-    /// @brief Adds the role to client. Before client.start(); client outlives this.
+    /// @brief Adds the role to client on start(). Before client.start(); client outlives this.
     /// @param formats What is advertised, the preferred one first
     /// @param volume, muted What the player starts at: the library keeps neither and starts at 0
     Player(sendspin::SendspinClient& client,
            std::vector<sendspin::AudioSupportedFormatObject> formats, uint8_t volume, bool muted);
+
+    /// @brief Replaces the formats before start() adds the role to the client
+    void set_formats(std::vector<sendspin::AudioSupportedFormatObject> formats);
+    /// @brief Registers the player role with the client before client.start()
+    void start();
 
     PlaybackStream& stream() {
         return this->stream_;
@@ -49,7 +54,9 @@ private:
     void on_volume_changed(uint8_t volume) override;
     void on_mute_changed(bool muted) override;
 
-    sendspin::PlayerRole& role_;
+    sendspin::SendspinClient& client_;
+    std::vector<sendspin::AudioSupportedFormatObject> formats_;
+    sendspin::PlayerRole* role_{nullptr};
     PlaybackStream stream_;
     bool started_{false};    ///< written in the library's callbacks
     bool streaming_{false};  ///< what was last signalled
