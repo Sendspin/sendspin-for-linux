@@ -6,6 +6,8 @@
 
 #include "audio/pipewire_util.h"
 
+#include <QLoggingCategory>
+
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/latency-utils.h>
 #include <spa/param/props.h>
@@ -17,6 +19,8 @@
 #include <chrono>
 #include <cmath>
 #include <utility>
+
+Q_LOGGING_CATEGORY(lc_output, "sendspin.audio.output")
 
 namespace {
 
@@ -55,7 +59,13 @@ SendspinOutput::SendspinOutput(QObject* parent, QByteArray node_name)
     : QObject(parent), node_name_(std::move(node_name)) {
     pw_init(nullptr, nullptr);
     this->retry_.setInterval(RETRY_INTERVAL);
-    connect(&this->retry_, &QTimer::timeout, this, [this] { this->start(); });
+    connect(&this->retry_, &QTimer::timeout, this, &SendspinOutput::start_async);
+    this->start_timeout_.setSingleShot(true);
+    this->start_timeout_.setInterval(START_TIMEOUT_MS);
+    connect(&this->start_timeout_, &QTimer::timeout, this, [this] {
+        this->on_async_failed_(this->generation_,
+                               QStringLiteral("PipeWire did not take the Sendspin output"));
+    });
     connect(this, &SendspinOutput::lost, &this->retry_, qOverload<>(&QTimer::start));
 }
 
@@ -68,15 +78,11 @@ void SendspinOutput::set_consumer(Consumer consumer) {
     this->consumer_ = std::move(consumer);
 }
 
-bool SendspinOutput::start(QString* error) {
-    this->stop();
-
-    const auto fail = [this, error](const QString& reason) {
+bool SendspinOutput::connect_stream_(QString* error) {
+    const auto fail = [error](const QString& reason) {
         if (error != nullptr) {
             *error = reason;
         }
-        this->stop();
-        this->retry_.start();
         return false;
     };
 
@@ -132,44 +138,105 @@ bool SendspinOutput::start(QString* error) {
         } else {
             err = -errno;
         }
-        if (err >= 0) {
-            // PAUSED counts: the graph has the node and runs it once something plays to it.
-            // UNCONNECTED after connect() set CONNECTING is a refusal.
-            timespec deadline{};
-            pw_thread_loop_get_time(this->loop_, &deadline,
-                                    static_cast<int64_t>(START_TIMEOUT_MS) * 1000 * 1000);
-            while (true) {
-                const int state = this->state_.load();
-                if (state != PW_STREAM_STATE_CONNECTING) {
-                    break;
-                }
-                if (pw_thread_loop_timed_wait_full(this->loop_, &deadline) != 0) {
-                    break;
-                }
-            }
-        }
     }
-
     if (err < 0) {
         return fail(
             QStringLiteral("cannot reach PipeWire: %1").arg(QString::fromUtf8(spa_strerror(err))));
     }
-    const int state = this->state_.load();
-    if (state != PW_STREAM_STATE_STREAMING && state != PW_STREAM_STATE_PAUSED) {
-        return fail(QStringLiteral("PipeWire did not take the Sendspin output"));
-    }
-    this->connected_.store(true);
-    const LoopLock lock(this->loop_);
-    build_mixer(this->stream_);
-    if (this->latency_ns_.load() != 0) {
-        this->publish_latency_();
-    }
     return true;
+}
+
+bool SendspinOutput::start(QString* error) {
+    this->stop();
+    ++this->generation_;
+
+    if (!this->connect_stream_(error)) {
+        this->stop();
+        this->retry_.start();
+        return false;
+    }
+    {
+        const LoopLock lock(this->loop_);
+        // PAUSED counts: the graph has the node and runs it once something plays to it.
+        // UNCONNECTED after connect() set CONNECTING is a refusal.
+        timespec deadline{};
+        pw_thread_loop_get_time(this->loop_, &deadline,
+                                static_cast<int64_t>(START_TIMEOUT_MS) * 1000 * 1000);
+        while (true) {
+            const int state = this->state_.load();
+            if (state != PW_STREAM_STATE_CONNECTING) {
+                break;
+            }
+            if (pw_thread_loop_timed_wait_full(this->loop_, &deadline) != 0) {
+                break;
+            }
+        }
+        const int state = this->state_.load();
+        if (state == PW_STREAM_STATE_STREAMING || state == PW_STREAM_STATE_PAUSED) {
+            this->connected_.store(true);
+            build_mixer(this->stream_);
+            if (this->latency_ns_.load() != 0) {
+                this->publish_latency_();
+            }
+            return true;
+        }
+    }
+    if (error != nullptr) {
+        *error = QStringLiteral("PipeWire did not take the Sendspin output");
+    }
+    this->stop();
+    this->retry_.start();
+    return false;
+}
+
+void SendspinOutput::start_async() {
+    this->stop();
+    ++this->generation_;
+    this->async_starting_.store(true);
+
+    QString error;
+    if (!this->connect_stream_(&error)) {
+        this->report_failure_(error);
+        this->stop();
+        this->retry_.start();
+        return;
+    }
+    if (this->async_starting_.load()) {
+        this->start_timeout_.start();
+    }
+}
+
+void SendspinOutput::on_async_started_(uint64_t generation) {
+    if (generation != this->generation_ || !this->connected_.load()) {
+        return;
+    }
+    this->start_timeout_.stop();
+    this->retry_.stop();
+    this->failing_ = false;
+    emit this->started();
+}
+
+void SendspinOutput::on_async_failed_(uint64_t generation, const QString& reason) {
+    if (generation != this->generation_ || this->connected_.load()) {
+        return;
+    }
+    this->report_failure_(reason);
+    this->stop();
+    this->retry_.start();
+}
+
+void SendspinOutput::report_failure_(const QString& reason) {
+    // Once an outage: the retries, every 2 s, are debug
+    if (std::exchange(this->failing_, true)) {
+        qCDebug(lc_output, "still no Sendspin output: %s", qUtf8Printable(reason));
+    } else {
+        qCWarning(lc_output, "no Sendspin output: %s", qUtf8Printable(reason));
+    }
 }
 
 void SendspinOutput::stop() {
     this->retry_.stop();
-    this->connected_.store(false);
+    this->start_timeout_.stop();
     if (this->stream_ != nullptr) {
         const LoopLock lock(this->loop_);
         // Disconnect before destroy, under the loop lock: disconnect waits out on_process().
@@ -177,6 +244,10 @@ void SendspinOutput::stop() {
         pw_stream_destroy(this->stream_);
         this->stream_ = nullptr;
     }
+    // After the stream: what its last callbacks queued carries the old generation, and is dropped
+    ++this->generation_;
+    this->async_starting_.store(false);
+    this->connected_.store(false);
     if (this->loop_ != nullptr) {
         pw_thread_loop_destroy(this->loop_);
         this->loop_ = nullptr;
@@ -242,12 +313,36 @@ void SendspinOutput::on_state_changed(void* data, pw_stream_state /*old*/, pw_st
                                       const char* error) {
     auto* self = static_cast<SendspinOutput*>(data);
     self->state_.store(state);
+    const bool ready = state == PW_STREAM_STATE_STREAMING || state == PW_STREAM_STATE_PAUSED;
     const bool gone = state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED;
-    if (gone && self->connected_.exchange(false)) {
+    const uint64_t generation = self->generation_;
+    if (ready && self->async_starting_.exchange(false)) {
+        self->connected_.store(true);
+        build_mixer(self->stream_);
+        if (self->latency_ns_.load() != 0) {
+            self->publish_latency_();
+        }
+        QMetaObject::invokeMethod(
+            self, [self, generation] { self->on_async_started_(generation); },
+            Qt::QueuedConnection);
+    } else if (gone && self->async_starting_.exchange(false)) {
+        const QString reason = (error != nullptr)
+                                   ? QString::fromUtf8(error)
+                                   : QStringLiteral("PipeWire did not take the Sendspin output");
+        QMetaObject::invokeMethod(
+            self, [self, generation, reason] { self->on_async_failed_(generation, reason); },
+            Qt::QueuedConnection);
+    } else if (gone && self->connected_.exchange(false)) {
         const QString reason =
             (error != nullptr) ? QString::fromUtf8(error) : QStringLiteral("disconnected");
         QMetaObject::invokeMethod(
-            self, [self, reason] { emit self->lost(reason); }, Qt::QueuedConnection);
+            self,
+            [self, generation, reason] {
+                if (generation == self->generation_) {
+                    emit self->lost(reason);
+                }
+            },
+            Qt::QueuedConnection);
     }
     pw_thread_loop_signal(self->loop_, false);
 }

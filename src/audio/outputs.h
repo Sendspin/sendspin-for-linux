@@ -9,7 +9,9 @@
 
 #include <pipewire/pipewire.h>
 
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -46,6 +48,9 @@ public:
     /// @brief Connects and waits, briefly, for the graph to be listed. Retries by itself after a
     /// failure and when the daemon goes away.
     bool start();
+    /// @brief Non-blocking start for the UI thread: connects on PipeWire's thread, emits ready()
+    /// once the graph is listed or startFailed() on failure/timeout, and retries every 2 s.
+    void start_async();
     void stop();
 
     /// @brief The output chosen in Settings, a node.name; empty to follow the default
@@ -68,7 +73,7 @@ public:
 
     /// @brief The graph is listed; false while PipeWire can't be reached
     bool connected() const {
-        return this->loop_ != nullptr;
+        return this->loop_ != nullptr && !this->connecting_;
     }
 
     /// @brief This PC's own output: the one the system uses, or used last before the Sendspin
@@ -89,10 +94,13 @@ public:
 
     ClockRates clock() const;
 
-    /// @brief Asks an output what it plays. Waits for the answer, briefly; empty without one.
-    SinkFormats formats(const QByteArray& sink);
+    /// @brief Asks an output what it plays, without waiting: done gets the answer, or nothing
+    /// known when there is none in time.
+    void probe_formats_async(const QByteArray& sink, std::function<void(SinkFormats)> done);
 
 signals:
+    void ready();
+    void startFailed();
     void targetChanged();
     /// The outputs, the default or connected() may have changed
     void changed();
@@ -118,6 +126,11 @@ private:
     static void on_node_param(void* data, int seq, uint32_t id, uint32_t index, uint32_t next,
                               const spa_pod* param);
 
+    bool connect_core_();
+    void on_async_synced_(uint64_t generation);
+    void on_async_failed_(uint64_t generation);
+    void on_probe_done_(uint64_t generation, SinkFormats formats);
+    void cancel_probe_();
     void bind_metadata_(Metadata& metadata, uint32_t id, bool settings);
     static void unbind_metadata_(Metadata& metadata);
     /// Starts a round trip to the daemon and waits it out. Caller holds the loop lock.
@@ -132,6 +145,11 @@ private:
     std::optional<QByteArray> target_;
     std::vector<OutputSink> choices_;
     QTimer retry_;
+    QTimer sync_timeout_;
+    QTimer probe_timeout_;
+    std::atomic<uint64_t> generation_{0};
+    bool connecting_{false};
+    std::function<void(SinkFormats)> probe_done_;
 
     pw_thread_loop* loop_{nullptr};
     pw_context* context_{nullptr};
@@ -150,5 +168,11 @@ private:
     ClockRates clock_;
     int sync_seq_{0};
     bool synced_{false};
-    SinkFormats* asked_{nullptr};  ///< where formats() collects its answer
+    bool core_failed_{false};
+    bool async_starting_{false};
+    SinkFormats* asked_{nullptr};  ///< where probe_formats_async() collects its answer
+    pw_proxy* probe_node_{nullptr};
+    spa_hook probe_hook_{};
+    int probe_sync_seq_{0};
+    SinkFormats probe_formats_;
 };

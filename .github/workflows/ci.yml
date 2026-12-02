@@ -1,16 +1,28 @@
+# A pull request runs the core jobs; one that touches what the rest check (ci/tier.sh), or
+# carries the ci:full label, runs everything, and one of nothing but documentation runs Format
+# alone. A push to main runs everything. docs/DEVELOPING.md, "CI".
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    # labeled: adding ci:full starts the full run
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
 
+# A pull request's newer run replaces its older one. On main every push's run finishes, so a
+# break names its merge.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Outside the workspace, where the container and the cache action agree on its path
+  CCACHE_DIR: /ccache
+  CCACHE_MAXSIZE: 300M
 
 jobs:
   format:
@@ -24,8 +36,33 @@ jobs:
           pipx run clang-format==20.1.8 --dry-run --Werror
           src/*.cpp src/*.h src/*/*.cpp src/*/*.h
 
+  tier:
+    name: Tier
+    runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.tier.outputs.tier }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's merge commit and its parents, the first of which is the base
+          fetch-depth: 2
+      - name: Choose
+        id: tier
+        env:
+          FULL: >-
+            ${{ github.event_name != 'pull_request' ||
+            contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+        run: |
+          tier=full
+          if [ "$FULL" != true ]; then
+            tier=$(git -c core.quotePath=false diff --name-only HEAD^1 HEAD | ci/tier.sh)
+          fi
+          echo "tier=$tier" | tee -a "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: tier
+    if: needs.tier.outputs.tier != 'docs'
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     strategy:
@@ -33,53 +70,92 @@ jobs:
       matrix:
         include:
           - name: Fedora 44
+            cache: fedora44
             image: registry.fedoraproject.org/fedora:44
             install: >-
               dnf -y install cmake ninja-build gcc-c++ git patch pkgconf-pkg-config xz
               qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
-              dbus-daemon pipewire pipewire-utils wireplumber gnupg2
-          - name: Fedora 45
-            image: registry.fedoraproject.org/fedora:45
-            install: >-
-              dnf -y install cmake ninja-build gcc-c++ git patch pkgconf-pkg-config xz
-              qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
-              dbus-daemon pipewire pipewire-utils wireplumber gnupg2
+              dbus-daemon pipewire pipewire-utils wireplumber gnupg2 ccache
           - name: Fedora 44 (ASan + UBSan)
+            cache: fedora44-sanitize
             image: registry.fedoraproject.org/fedora:44
             install: >-
               dnf -y install cmake ninja-build gcc-c++ git patch pkgconf-pkg-config xz
               qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
-              dbus-daemon pipewire pipewire-utils wireplumber gnupg2 libasan libubsan
+              dbus-daemon pipewire pipewire-utils wireplumber gnupg2 ccache libasan libubsan
             configure: -DSENDSPIN_SANITIZE=ON
           # The floor: the oldest Qt and PipeWire we support
           - name: Debian 13
+            cache: debian13
             image: debian:13
             install: >-
               apt-get update && apt-get install -y --no-install-recommends
               ca-certificates cmake ninja-build g++ git patch pkg-config xz-utils
               qt6-base-dev qt6-declarative-dev libpipewire-0.3-dev libavahi-client-dev libssl-dev
-              dbus-daemon pipewire pipewire-bin wireplumber gpgv
+              dbus-daemon pipewire pipewire-bin wireplumber gpgv ccache
+    steps: &build
+      - name: Install dependencies
+        run: ${{ matrix.install }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The newest of main's: only main saves one, below
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.cache }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.cache }}-
+      - name: Configure
+        run: >-
+          cmake -B build -G Ninja
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ${{ matrix.configure }}
+      - name: Build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.cache }}-${{ github.sha }}
+      # Verbose, so the log shows the audio tests ran rather than skipped
+      - name: Test
+        run: >-
+          ci/start-pipewire.sh ctest --test-dir build --output-on-failure --verbose
+          -j "$(nproc)"
+
+  # The other releases we package for
+  build-full:
+    name: ${{ matrix.name }}
+    needs: tier
+    if: needs.tier.outputs.tier == 'full'
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Fedora 45
+            cache: fedora45
+            image: registry.fedoraproject.org/fedora:45
+            install: >-
+              dnf -y install cmake ninja-build gcc-c++ git patch pkgconf-pkg-config xz
+              qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
+              dbus-daemon pipewire pipewire-utils wireplumber gnupg2 ccache
           - name: Ubuntu 26.04
+            cache: ubuntu26.04
             image: ubuntu:26.04
             install: >-
               apt-get update && apt-get install -y --no-install-recommends
               ca-certificates cmake ninja-build g++ git patch pkg-config xz-utils
               qt6-base-dev qt6-declarative-dev libpipewire-0.3-dev libavahi-client-dev libssl-dev
-              dbus-daemon pipewire pipewire-bin wireplumber gpgv
-    steps:
-      - name: Install dependencies
-        run: ${{ matrix.install }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Configure
-        run: cmake -B build -G Ninja ${{ matrix.configure }}
-      - name: Build
-        run: cmake --build build
-      # Verbose, so the log shows the audio tests ran rather than skipped
-      - name: Test
-        run: ci/start-pipewire.sh ctest --test-dir build --output-on-failure --verbose
+              dbus-daemon pipewire pipewire-bin wireplumber gpgv ccache
+    steps: *build
 
   interop:
     name: Interop
+    needs: tier
+    if: needs.tier.outputs.tier != 'docs'
     runs-on: ubuntu-latest
     container: registry.fedoraproject.org/fedora:44
     timeout-minutes: 30
@@ -90,12 +166,23 @@ jobs:
           dnf -y install cmake ninja-build gcc-c++ git patch pkgconf-pkg-config xz
           qt6-qtbase-devel qt6-qtdeclarative-devel pipewire-devel avahi-devel openssl-devel
           dbus-daemon pipewire pipewire-utils wireplumber
-          uv portaudio avahi-compat-libdns_sd
+          uv portaudio avahi-compat-libdns_sd ccache
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Fedora 44 job's: the same compiler on the same sources, bar the tests
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-fedora44-${{ github.sha }}
+          restore-keys: ccache-fedora44-
       - name: Configure
-        run: cmake -B build -G Ninja -DBUILD_TESTING=OFF
+        run: >-
+          cmake -B build -G Ninja -DBUILD_TESTING=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
-        run: cmake --build build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
       # The app against sendspin-cpp-cli and aiosendspin, both pinned in tests/interop
       - name: Test
         timeout-minutes: 10
@@ -103,4 +190,23 @@ jobs:
 
   packages:
     name: Packages
+    needs: tier
+    if: needs.tier.outputs.tier == 'full'
     uses: ./.github/workflows/packages.yml
+    with:
+      cache: true
+
+  # The one check to require: which of the others run differs by tier, and a skipped one
+  # reports nothing under its own name
+  gate:
+    name: CI passed
+    needs: [tier, format, build, build-full, interop, packages]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Nothing failed or was cancelled
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          ! echo "$RESULTS" | grep -Eq 'failure|cancelled'

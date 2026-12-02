@@ -20,14 +20,20 @@ missing daemon or tool fails those tests instead of skipping them:
 ci/start-pipewire.sh ctest --test-dir build
 ```
 
+`ctest -j 4` runs the tests side by side, as CI does. A test that moves the daemon's default
+output, reads it or adds an output goes on the `RESOURCE_LOCK` list in `src/CMakeLists.txt`.
+
 `-DSENDSPIN_SANITIZE=ON` builds the app and its tests with ASan and UBSan.
 
 `tests/interop/run.sh` runs the built app against other implementations, under the same private
 PipeWire: see `tests/interop/` below.
 
-CI builds in Fedora 44 and 45, Debian 13 and Ubuntu 26.04 containers, runs the tests there
-against a headless PipeWire, repeats them under the sanitizers and runs the interop tests on
-Fedora 44, and checks formatting. Debian 13 is the floor: do not use Qt newer than 6.8 or PipeWire newer
+CI on a pull request checks formatting, builds in Fedora 44 and Debian 13 containers, runs the
+tests there against a headless PipeWire, repeats them under the sanitizers and runs the interop
+tests on Fedora 44. A push to `main` adds Fedora 45, Ubuntu 26.04 and `packages.yml`, and so
+does a pull request that touches a path `ci/tier.sh` names or carries the `ci:full` label; one
+of nothing but documentation gets the format check alone. `CI passed` is the one required
+check. docs/DEVELOPING.md, "CI". Debian 13 is the floor: do not use Qt newer than 6.8 or PipeWire newer
 than 1.4.2 API without a fallback.
 
 ## Conventions
@@ -58,7 +64,9 @@ than 1.4.2 API without a fallback.
   test per rule; `cast_engine` carries them out on the embedded server; `cast_feed` is the only
   part on PipeWire's realtime thread. `cast_engine_test` runs a real sendspin-cpp player on the
   loopback interface, so it needs no speaker and no mDNS; `test_peer.h` is that player, for any
-  test that needs a speaker.
+  test that needs a speaker. Its cases wait out the engine's own timing, so they are four files,
+  `cast_engine_test` and `cast_engine_{stream,return,local}_test`, that `ctest -j` runs side by
+  side on the rig in `test_rig.h`: a new case goes in the one whose subject it shares.
 - `src/picker/` — the picker and what the tray shows. `picker` asks `speaker_menu` what each row
   shows and what a click leads to, and carries that out on the cast engine, the client and the
   default output; it holds no rules of its own. `qml/` is the window. `picker_test` loads the QML
@@ -105,7 +113,8 @@ than 1.4.2 API without a fallback.
 - `.github/workflows/packages.yml` — builds the tarball offline, the packages (Arch's by
   `makepkg`) and the Flatpak (Flathub's manifest, by its builder and linter), and starts each
   package in a clean container (`ci/smoke-test.sh`, which runs the app with
-  `--check`: both windows and an SVG, or it exits); `ci.yml` and `release.yml` both call it. The version is `project(VERSION)` alone; a tag `v<version>` drafts a release.
+  `--check`: both windows and an SVG, or it exits); `ci.yml` calls it in its full run, with the
+  compile cache, and `release.yml` on a tag, without. The version is `project(VERSION)` alone; a tag `v<version>` drafts a release.
 - `scripts/package-repos.sh` — signed apt and dnf repositories from a directory of release
   packages; it names no package, so another project's can go through it. `repositories.yml`
   runs it over every published release and deploys to GitHub Pages. `packages.yml` runs it with
@@ -114,6 +123,7 @@ than 1.4.2 API without a fallback.
   `<!-- repo-setup: … -->`, with the site's address swapped: the last of each kind ends with the
   install line, alone.
 - `ci/` — `start-pipewire.sh` and the daemon config it loads: a null sink, no hardware.
+  `tier.sh` says how much of CI a pull request's changed files need.
 - `tests/interop/` — the app end to end, in Python on pytest, run by `uv`: `test_cast.py` casts to
   a real sendspin-cpp-cli player, `test_music_assistant.py` is a server on aiosendspin that pairs
   with the app's client, takes its source and plays to it. Both versions are pinned there
