@@ -3,16 +3,8 @@
 #include <QLocalSocket>
 #include <QLoggingCategory>
 #include <QThread>
-#include <QTimer>
 
 Q_LOGGING_CATEGORY(lc_instance, "sendspin.instance")
-
-namespace {
-
-constexpr qint64 MAX_TOKEN_BYTES = 4096;
-constexpr int CLIENT_TIMEOUT_MS = 1000;
-
-}  // namespace
 
 SingleInstance::SingleInstance(const QString& dir, QObject* parent)
     : QObject(parent),
@@ -25,18 +17,8 @@ SingleInstance::SingleInstance(const QString& dir, QObject* parent)
     connect(&this->server_, &QLocalServer::newConnection, this, [this] {
         // The message is whatever was written before the other end closed: its token, or nothing
         while (QLocalSocket* socket = this->server_.nextPendingConnection()) {
-            socket->setReadBufferSize(MAX_TOKEN_BYTES + 1);
-            QTimer::singleShot(CLIENT_TIMEOUT_MS, socket, &QLocalSocket::abort);
-            connect(socket, &QLocalSocket::readyRead, socket, [socket] {
-                if (socket->bytesAvailable() > MAX_TOKEN_BYTES) {
-                    socket->abort();
-                }
-            });
             connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
-                if (socket->error() != QLocalSocket::ConnectionRefusedError &&
-                    socket->bytesAvailable() <= MAX_TOKEN_BYTES) {
-                    emit this->secondLaunch(QString::fromLatin1(socket->read(MAX_TOKEN_BYTES)));
-                }
+                emit this->secondLaunch(QString::fromLatin1(socket->readAll()));
                 socket->deleteLater();
             });
         }

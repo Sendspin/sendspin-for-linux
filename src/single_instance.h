@@ -18,7 +18,8 @@ public:
     /// @brief Takes the instance lock, or pings the instance that holds it
     /// @param activation_token This launch's XDG_ACTIVATION_TOKEN, handed to the instance so its
     /// window may take the focus on Wayland; empty for none
-    /// @param notify_existing Ping an existing instance when the lock is held (false for CLI/headless)
+    /// @param notify_existing Ping the instance that holds the lock; false for the headless mode,
+    /// which must not bring up the app's window
     /// @return true when this process is the instance and should keep running
     bool claim(const QByteArray& activation_token = {}, bool notify_existing = true);
 
