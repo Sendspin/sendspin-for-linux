@@ -131,7 +131,8 @@ ScrollView {
                 }
                 Label {
                     opacity: 0.7
-                    text: qsTr("Paired %1").arg(modelData.pairedAt)
+                    text: modelData.pairedAt ? qsTr("Paired %1").arg(modelData.pairedAt)
+                                             : qsTr("Paired")
                 }
             }
         }

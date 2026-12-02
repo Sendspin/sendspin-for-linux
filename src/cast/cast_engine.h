@@ -16,6 +16,7 @@
 
 #include <sendspin/server/server.h>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -205,6 +206,7 @@ private:
     void update_input_(int64_t now_ns);
     void update_local_(int64_t now_ns);
     void refresh_local_();
+    void pace_(int64_t now_ns);
     void publish_rows_();
     void release_cast_();
     void send_group_levels_();
@@ -234,6 +236,8 @@ private:
     std::string own_client_id_;
     std::unique_ptr<Listener> listener_;
     std::unique_ptr<sendspin::server::SendspinServer> server_;
+    /// Bumped on stop/start so queued events from a previous server are dropped
+    std::atomic<uint64_t> server_generation_{0};
     // Before the feed, which writes to it. It knows the Sendspin output by its default name, as
     // Outputs does: the app's output is not constructed yet when the engine is.
     PlayAlong play_along_;

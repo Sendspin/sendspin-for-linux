@@ -143,6 +143,8 @@ private slots:
         // 55 ms in: five blocks and half of the sixth are gone
         const std::vector<float> out = render(play_along, SECOND + (55 * MS));
         QCOMPARE(out[0], static_cast<float>((5 * 480) + 240 + 1));
+        // One placing, however many blocks it passed
+        QCOMPARE(play_along.stats().resyncs, 1U);
     }
 
     // A new run of the group starts when it starts, not when the last one's audio ran out
@@ -161,6 +163,22 @@ private slots:
 
     // The speaker buffer came down, or the group ended and this PC plays directly: what is
     // queued for later than the new audio is not played ahead of it
+    // A cycle does not play on across the jump: what follows it has a time of its own
+    void aJumpInsideACycleEndsWhatTheCyclePlays() {
+        PlayAlong play_along(OWN);
+        QVERIFY(play_along.write(ramp(240).data(), 240, SECOND));
+        QVERIFY(play_along.write(ramp(240, 240).data(), 240, SECOND + (50 * MS)));
+        const std::vector<float> out = render(play_along, SECOND);
+        QCOMPARE(out[239], 240.0F);
+        QCOMPARE(std::count(out.begin() + 240, out.end(), 0.0F), 240);
+        for (const int64_t heard :
+             {SECOND + (10 * MS), SECOND + (20 * MS), SECOND + (30 * MS), SECOND + (40 * MS)}) {
+            QCOMPARE(std::ranges::count(render(play_along, heard), 0.0F), 480);
+        }
+        QCOMPARE(render(play_along, SECOND + (50 * MS))[0], 241.0F);
+        QCOMPARE(play_along.stats().underruns, 0U);
+    }
+
     void aJumpBackDropsWhatWasQueuedForLater() {
         PlayAlong play_along(OWN);
         QVERIFY(play_along.write(ramp(480).data(), 480, SECOND + (500 * MS)));

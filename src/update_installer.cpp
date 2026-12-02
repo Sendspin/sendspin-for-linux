@@ -83,6 +83,7 @@ QString package_name(const QVersionNumber& version, const QString& os_id, const 
 UpdateInstaller::System UpdateInstaller::this_system() {
     System system{.helper = QStringLiteral(SENDSPIN_UPDATE_HELPER),
                   .pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec")),
+                  .gpgv = QStandardPaths::findExecutable(QStringLiteral("gpgv")),
                   .key = {},
                   .os_id = QSysInfo::productType(),
                   .os_version = QSysInfo::productVersion(),
@@ -119,6 +120,10 @@ UpdateInstaller::UpdateInstaller(System system, QObject* parent)
     });
     // What it says is in the journal with everything else
     this->helper_.setProcessChannelMode(QProcess::ForwardedChannels);
+}
+
+UpdateInstaller::~UpdateInstaller() {
+    this->abort_downloads_();
 }
 
 void UpdateInstaller::probe() {
@@ -167,9 +172,9 @@ bool UpdateInstaller::can_install(const Release& release) const {
     const QString package = this->package_(release);
     return this->probed_ && !this->system_.sandboxed && !this->system_.image_based &&
            this->origin_ == Origin::LOCAL && !this->system_.key.isEmpty() &&
-           !this->system_.pkexec.isEmpty() && QFileInfo::exists(this->system_.helper) &&
-           !package.isEmpty() && release.files.contains(package) &&
-           release.files.contains(QLatin1String(SUMS)) &&
+           !this->system_.pkexec.isEmpty() && !this->system_.gpgv.isEmpty() &&
+           QFileInfo::exists(this->system_.helper) && !package.isEmpty() &&
+           release.files.contains(package) && release.files.contains(QLatin1String(SUMS)) &&
            release.files.contains(QLatin1String(SIGNATURE));
 }
 
@@ -182,8 +187,10 @@ void UpdateInstaller::install(const Release& release) {
     if (this->busy() || this->state_ == State::INSTALLED || !this->can_install(release)) {
         return;
     }
+    this->abort_downloads_();
     this->dir_ = std::make_unique<QTemporaryDir>();
     if (!this->dir_->isValid()) {
+        this->dir_.reset();
         this->set_state_(State::FAILED, Failure::DOWNLOAD);
         return;
     }
@@ -199,12 +206,24 @@ void UpdateInstaller::install(const Release& release) {
     this->fetch_(release.files.value(QLatin1String(SIGNATURE)), QLatin1String(SIGNATURE), false);
 }
 
+void UpdateInstaller::abort_downloads_() {
+    const QList<QPointer<QNetworkReply>> active = std::exchange(this->replies_, {});
+    for (QNetworkReply* reply : active) {
+        if (reply != nullptr) {
+            reply->disconnect(this);
+            reply->abort();
+            reply->deleteLater();
+        }
+    }
+}
+
 void UpdateInstaller::fetch_(const QUrl& url, const QString& name, bool is_package) {
     QNetworkRequest request(url);
     request.setTransferTimeout(STALLED);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::UserVerifiedRedirectPolicy);
     QNetworkReply* reply = this->network_.get(request);
+    this->replies_.append(reply);
     // GitHub hands a download on to its storage; nowhere else is followed
     connect(reply, &QNetworkReply::redirected, this, [reply, url](const QUrl& to) {
         if (update::trusted(to, url)) {
@@ -218,12 +237,14 @@ void UpdateInstaller::fetch_(const QUrl& url, const QString& name, bool is_packa
     const bool opened = file->open(QIODevice::WriteOnly);
     ++this->fetching_;
     const int attempt = this->attempt_;
-    connect(reply, &QNetworkReply::readyRead, this, [reply, file, limit] {
-        if (file->size() + reply->bytesAvailable() > limit) {
+    connect(reply, &QNetworkReply::readyRead, this, [reply, file, opened, limit] {
+        if (!opened || file->size() + reply->bytesAvailable() > limit) {
             reply->abort();
             return;
         }
-        file->write(reply->readAll());
+        if (file->write(reply->readAll()) < 0) {
+            reply->abort();
+        }
     });
     if (is_package) {
         connect(reply, &QNetworkReply::downloadProgress, this,
@@ -236,29 +257,42 @@ void UpdateInstaller::fetch_(const QUrl& url, const QString& name, bool is_packa
                     }
                 });
     }
-    connect(reply, &QNetworkReply::finished, this, [this, reply, file, opened, name, attempt] {
-        file->write(reply->readAll());
-        // A write that failed shows in the file's own error, a full disk for one
-        const bool ok = opened && reply->error() == QNetworkReply::NoError && file->flush() &&
-                        file->error() == QFileDevice::NoError;
-        file->close();
-        reply->deleteLater();
-        if (attempt != this->attempt_ || this->state_ != State::DOWNLOADING) {
-            // Another of the three failed first, and this may be a later try already
-            return;
-        }
-        --this->fetching_;
-        if (!ok) {
-            qCWarning(lc_update_install, "%s did not download: %s", qUtf8Printable(name),
-                      qUtf8Printable(reply->errorString()));
-            this->set_state_(State::FAILED, Failure::DOWNLOAD);
-            return;
-        }
-        if (this->fetching_ == 0) {
-            this->set_state_(State::VERIFYING);
-            this->run_(this->system_.helper, QStringList{QStringLiteral("verify")} + this->files_);
-        }
-    });
+    connect(
+        reply, &QNetworkReply::finished, this, [this, reply, file, opened, limit, name, attempt] {
+            this->replies_.removeOne(reply);
+            bool within_limit = true;
+            if (opened) {
+                const QByteArray tail = reply->readAll();
+                if (file->size() + tail.size() > limit) {
+                    within_limit = false;
+                } else if (!tail.isEmpty() && file->write(tail) < 0) {
+                    within_limit = false;
+                }
+            }
+            // A write that failed shows in the file's own error, a full disk for one
+            const bool ok = opened && within_limit && reply->error() == QNetworkReply::NoError &&
+                            file->flush() && file->error() == QFileDevice::NoError;
+            file->close();
+            reply->deleteLater();
+            if (attempt != this->attempt_ || this->state_ != State::DOWNLOADING) {
+                // Another of the three failed first, and this may be a later try already
+                return;
+            }
+            --this->fetching_;
+            if (!ok) {
+                qCWarning(lc_update_install, "%s did not download: %s", qUtf8Printable(name),
+                          qUtf8Printable(reply->errorString()));
+                this->abort_downloads_();
+                this->dir_.reset();
+                this->set_state_(State::FAILED, Failure::DOWNLOAD);
+                return;
+            }
+            if (this->fetching_ == 0) {
+                this->set_state_(State::VERIFYING);
+                this->run_(this->system_.helper,
+                           QStringList{QStringLiteral("verify")} + this->files_);
+            }
+        });
 }
 
 void UpdateInstaller::run_(const QString& program, const QStringList& arguments) {
@@ -275,11 +309,13 @@ void UpdateInstaller::on_helper_finished_(int code, QProcess::ExitStatus status)
         if (status != QProcess::NormalExit) {
             // It never ran: nothing is known about the download
             qCWarning(lc_update_install, "the download could not be verified");
+            this->dir_.reset();
             this->set_state_(State::FAILED, Failure::INSTALL);
             return;
         }
         if (!ok) {
             qCWarning(lc_update_install, "the download did not verify, and is not installed");
+            this->dir_.reset();
             this->set_state_(State::FAILED, Failure::SIGNATURE);
             return;
         }

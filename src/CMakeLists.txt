@@ -160,9 +160,10 @@ if(BUILD_TESTING)
         target_compile_definitions(${NAME} PRIVATE SENDSPIN_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
         add_test(NAME ${NAME} COMMAND ${NAME})
         # No display or GPU in CI, and never the settings of whoever runs the tests, nor an
-        # installed package's autostart entry
+        # installed package's autostart entry. A directory each: ctest -j runs them together.
+        set(_config ${CMAKE_CURRENT_BINARY_DIR}/test-config/${NAME})
         set_tests_properties(${NAME} PROPERTIES ENVIRONMENT
-            "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config;XDG_CONFIG_DIRS=${CMAKE_CURRENT_BINARY_DIR}/test-config-dirs")
+            "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_CONFIG_HOME=${_config}/home;XDG_CONFIG_DIRS=${_config}/dirs")
     endfunction()
 
     sendspin_add_test(app_test)
@@ -176,6 +177,9 @@ if(BUILD_TESTING)
     sendspin_add_test(audio/sendspin_output_test)
     sendspin_add_test(audio/volume_curve_test)
     sendspin_add_test(blob_store_test)
+    sendspin_add_test(cast/cast_engine_local_test)
+    sendspin_add_test(cast/cast_engine_return_test)
+    sendspin_add_test(cast/cast_engine_stream_test)
     sendspin_add_test(cast/cast_engine_test)
     sendspin_add_test(cast/cast_feed_test)
     sendspin_add_test(cast/speaker_menu_test)
@@ -197,6 +201,12 @@ if(BUILD_TESTING)
     sendspin_add_test(track_announcer_test)
     sendspin_add_test(update_checker_test)
     sendspin_add_test(update_installer_test)
+
+    # These move the daemon's default output, read it or add an output to it, and under
+    # ci/start-pipewire.sh they share one daemon: ctest -j runs them one at a time
+    set_tests_properties(app_test outputs_test play_along_test playback_stream_test
+        sendspin_output_test cast_engine_local_test picker_test
+        PROPERTIES RESOURCE_LOCK pipewire)
 
     # Not a test: scripts/render-screenshots.sh runs it
     add_executable(render-screenshots ${CMAKE_SOURCE_DIR}/scripts/render-screenshots.cpp)

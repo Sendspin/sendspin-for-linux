@@ -57,6 +57,10 @@ the `pw-play`, `pw-dump` and `wpctl` tools):
 ci/start-pipewire.sh ctest --test-dir build
 ```
 
+`ctest -j 4` runs them side by side, as CI does. The tests that move the daemon's default
+output, read it or add an output hold a `RESOURCE_LOCK` in `src/CMakeLists.txt`, so those still
+run one at a time: a new test of that kind goes on that list.
+
 The interop tests run the built app against other implementations, on loopback under the same
 private daemon: casting to a [sendspin-cpp-cli](https://github.com/Sendspin/sendspin-cpp-cli)
 player, and as Music Assistant sees it, with a server scripted on
@@ -69,6 +73,22 @@ tests/interop/run.sh
 ```
 
 The player is downloaded once, an x86_64 release pinned in `run.sh`; `SENDSPIN_CLI` names another.
+
+## CI
+
+A pull request runs the core jobs: formatting, the build and its tests on Fedora 44 and on
+Debian 13, the same under ASan and UBSan, and the interop tests. One that changes what the rest
+check also gets the rest: Fedora 45, Ubuntu 26.04, and the tarball, the packages, the Flatpak
+and the repositories, each installed in a clean container. `ci/tier.sh` has the paths: the
+build files, `cmake/`, `data/`, the packaging directories, `scripts/`, `ci/`, `third_party/`,
+the workflows and `README.md`. The `ci:full` label asks for the rest on any pull request, and
+adding it starts a run. A pull request of nothing but documentation runs the format check
+alone. Every push to `main` runs everything.
+
+`CI passed` is the one check that is always there, and fails if any job that ran did.
+
+The builds compile through ccache. Each job restores the cache its last run on `main` saved,
+and only runs on `main` save one, so a pull request's first build is already warm.
 
 ## Casting without the UI
 

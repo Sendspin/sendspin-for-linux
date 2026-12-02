@@ -306,6 +306,13 @@ private slots:
         QTRY_COMPARE(gains.size(), 2);
         QVERIFY(std::abs(gains.last().first().toFloat() - 0.125F) < 0.001F);
         QCOMPARE(stream.gain(), gains.last().first().toFloat());
+
+        // The mixer moves it away and back before either move is taken here: the last one stands
+        QCOMPARE(QProcess::execute(QStringLiteral("wpctl"), {"set-volume", id, "0.8"}), 0);
+        QCOMPARE(QProcess::execute(QStringLiteral("wpctl"), {"set-volume", id, "0.5"}), 0);
+        QTest::qWait(300);
+        QVERIFY2(std::abs(stream.gain() - 0.125F) < 0.001F,
+                 qPrintable(QString::number(stream.gain())));
     }
 
     // Loop guard: a mixer's "move this stream" is how it would end up in the Sendspin output
