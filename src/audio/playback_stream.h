@@ -89,7 +89,7 @@ private:
     /// Opens a stream for a format on target_. Caller holds mutex_ and has closed any other.
     bool open_(const Format& format);
     /// Closes the stream and forgets the format. Caller holds mutex_.
-    void close_();
+    void close_(bool owe_remaining = false);
     /// Closes a stream whose queued audio will not be heard, which the player still counts.
     /// Caller holds mutex_.
     void abandon_();
@@ -127,7 +127,7 @@ private:
     std::condition_variable room_;
     PcmRing ring_;
 
-    pw_thread_loop* loop_{nullptr};
+    std::atomic<pw_thread_loop*> loop_{nullptr};
     pw_stream* stream_{nullptr};
     std::optional<QByteArray> target_;
     Format format_;
@@ -158,6 +158,8 @@ private:
 
     /// Set before stop() takes the mutex, so a waiting write() gives up
     std::atomic<bool> stopping_{false};
+    /// Bumped on every stop(), so a write() racing stop() never reopens the stream after it returns
+    std::atomic<uint64_t> stop_epoch_{0};
     /// The graph errored or dropped the stream
     std::atomic<bool> failed_{false};
     std::atomic<int> state_{PW_STREAM_STATE_UNCONNECTED};

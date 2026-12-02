@@ -1,6 +1,7 @@
 #include "cast/cast_engine.h"
 
 #include "cast/test_peer.h"
+#include "skip_unless_required.h"
 
 #include <QElapsedTimer>
 #include <QScopeGuard>
@@ -236,6 +237,39 @@ private slots:
         QVERIFY(!rig.row(peer.id())->in_group);
         QCOMPARE(rig.check(peer.id()), Check::EMPTY);
         QVERIFY(rig.engine->feed().input() == nullptr);
+    }
+
+    // Paired, so adding it moves it at once, with no approval first. The group it leaves is
+    // reported before the one it joins, and neither is the speaker's own doing.
+    void aQuickAddAndRemoveOfAPairedSpeakerBesideAnotherLeavesItOut() {
+        QTemporaryDir second_dir;
+        const uint16_t second_port = free_port();
+        Peer first(this->speaker_dir_->path(), this->port_, true);
+        Peer second(second_dir.path(), second_port, false, "Bedroom");
+        Rig rig(this->app_dir_->path(), this->port_, second_port);
+        QVERIFY(rig.engine->start(0, false));
+        QTRY_VERIFY(rig.row(first.id()) != nullptr);
+        QTRY_VERIFY(rig.row(second.id()) != nullptr);
+        // The group outlives the second speaker's leaving
+        rig.engine->add(first.id());
+        QTRY_COMPARE(rig.check(first.id()), Check::FILLED);
+
+        QSignalSpy code_needed(rig.engine.get(), &CastEngine::pairingCodeNeeded);
+        rig.engine->add(second.id());
+        QTRY_COMPARE(code_needed.count(), 1);
+        QTRY_VERIFY(!second.pairing_code.isEmpty());
+        QVERIFY(rig.engine->submitPairingCode(second.id(), second.pairing_code));
+        QTRY_COMPARE_WITH_TIMEOUT(rig.check(second.id()), Check::FILLED, 30000);
+        rig.engine->remove(second.id());
+        // It has left, and that step's window is over
+        QTest::qWait(1000);
+
+        rig.engine->add(second.id());
+        rig.engine->remove(second.id());
+        QTest::qWait(3000);
+        QVERIFY(!rig.row(second.id())->in_group);
+        QCOMPARE(rig.check(second.id()), Check::EMPTY);
+        QVERIFY(rig.row(first.id())->in_group);
     }
 
     // The last member's client/leave makes the server stop the group; the feed acknowledges it,
@@ -495,6 +529,31 @@ private slots:
         rig.engine->setLocalInGroup(false);
         rig.engine->feed().take({tone.data(), BLOCK, SendspinOutput::RATE, raw_now_ns(), false});
         QCOMPARE(play_along.queued_frames(), left);
+    }
+
+    // With no speaker found or added nothing else keeps the engine looking for sound
+    void thisPcPlaysAgainOnceTickedWithNoSpeakerAround() {
+        SendspinOutput sink(nullptr, "sendspin-test-cast-sink");
+        if (!sink.start()) {
+            SKIP_UNLESS_REQUIRED("no PipeWire daemon");
+        }
+        SendspinOutput output;
+        CastEngine engine(this->app_dir_->path().toStdString(), output);
+        QVERIFY(engine.start(0, false));
+        engine.set_local_target(QByteArray("sendspin-test-cast-sink"));
+        engine.setLocalInGroup(false);
+        // Long enough for the engine to have nothing left to wait for
+        QTest::qWait(1000);
+
+        engine.setLocalInGroup(true);
+        const std::vector<float> tone(480 * SendspinOutput::CHANNELS, 0.25F);
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 5000 && !engine.play_along().is_open()) {
+            engine.feed().take({tone.data(), 480, SendspinOutput::RATE, raw_now_ns(), false});
+            QTest::qWait(10);
+        }
+        QVERIFY(engine.play_along().is_open());
     }
 
     // Beside a speaker it takes the group's volume and mute; alone the desktop's is all there is

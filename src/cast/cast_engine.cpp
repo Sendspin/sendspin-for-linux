@@ -34,6 +34,8 @@ using speaker_menu::Step;
 namespace {
 
 constexpr int REFRESH_MS = 250;
+/// Slower poll when idle with discovered-only speakers, to notice mDNS expiry
+constexpr int IDLE_REFRESH_MS = 2000;
 /// How long a step may take to show before it is tried again
 constexpr int64_t STEP_NS = 2'000'000'000;
 /// A latency change smaller than this isn't worth telling the graph
@@ -261,7 +263,6 @@ bool CastEngine::start(uint16_t port, bool discovery) {
         }
     }
 
-    this->timer_.start();
     this->refresh_();
     return true;
 }
@@ -276,6 +277,7 @@ void CastEngine::stop() {
     for (Speaker& speaker : this->speakers_) {
         speaker.listed = false;
         speaker.facts.connected = false;
+        speaker.facts.in_cast = false;
         speaker.group.reset();
     }
 }
@@ -392,7 +394,10 @@ void CastEngine::set_local_target(const std::optional<QByteArray>& target) {
 void CastEngine::refresh_local_() {
     // Not refresh_(): the speakers' rows have not changed
     if (this->server_) {
-        this->update_local_(raw_now_ns());
+        const int64_t now_ns = raw_now_ns();
+        this->update_local_(now_ns);
+        // This PC's output may be all there is to poll for
+        this->pace_(now_ns);
     }
 }
 
@@ -468,6 +473,7 @@ void CastEngine::on_disconnected_(const ClientInfo& info, const ClientDisconnect
         }
         speaker->left_as = speaker_menu::after_disconnect(disconnect);
         speaker->group.reset();
+        speaker->facts.in_cast = false;
         speaker->busy_until_ns = 0;
         speaker->cant_play = false;
         speaker->pairing_asked = false;
@@ -515,24 +521,26 @@ void CastEngine::on_group_changed_(const GroupInfo& group) {
             continue;
         }
         const bool member = contains(group.client_ids, speaker.client_id);
-        const bool was_member = speaker.group == group.id;
+        const bool was_member = is_cast ? speaker.facts.in_cast : speaker.group == group.id;
         if (member == was_member) {
+            continue;
+        }
+        if (member) {
+            speaker.group = group.id;
+        } else if (speaker.group == group.id) {
+            speaker.group.reset();
+        }
+        if (!is_cast) {
             continue;
         }
         const bool ours = now_ns < speaker.busy_until_ns;
         speaker.busy_until_ns = 0;
-        if (member) {
-            speaker.group = group.id;
-        } else {
-            speaker.group.reset();
-        }
+        speaker.facts.in_cast = member;
         // The speaker's own `switch` button took it into or out of the cast group: the person
         // at the speaker chose. A speaker that went away was taken out of its group before.
-        const bool by_itself = is_cast && !ours && speaker.facts.ticked != member;
-        if (is_cast) {
-            qCInfo(lc_cast, "%s %s the group%s", qUtf8Printable(speaker.name),
-                   member ? "joined" : "left", by_itself ? " by itself" : "");
-        }
+        const bool by_itself = !ours && speaker.facts.ticked != member;
+        qCInfo(lc_cast, "%s %s the group%s", qUtf8Printable(speaker.name),
+               member ? "joined" : "left", by_itself ? " by itself" : "");
         if (by_itself) {
             this->set_ticked_(speaker, member);
         }
@@ -582,6 +590,33 @@ void CastEngine::refresh_() {
         this->send_group_levels_();
     }
     this->publish_rows_();
+    this->pace_(now_ns);
+}
+
+/// The timer is for what no event reports: sound that starts and stops, a step's window, a
+/// found speaker that went away. With none of those to wait for it stops.
+void CastEngine::pace_(int64_t now_ns) {
+    const bool active = this->cast_group_.has_value() || this->feed_.input() != nullptr ||
+                        this->local_plays_ || now_ns < this->cast_deadline_ns_ ||
+                        now_ns < this->levels_until_ns_ ||
+                        std::ranges::any_of(
+                            this->speakers_,
+                            [now_ns](const Speaker& speaker) {
+                                return speaker.facts.ticked || now_ns < speaker.busy_until_ns;
+                            });
+    const bool any_listed =
+        std::ranges::any_of(this->speakers_, [](const Speaker& speaker) { return speaker.listed; });
+    if (active) {
+        if (!this->timer_.isActive() || this->timer_.interval() != REFRESH_MS) {
+            this->timer_.start(REFRESH_MS);
+        }
+    } else if (any_listed) {
+        if (!this->timer_.isActive() || this->timer_.interval() != IDLE_REFRESH_MS) {
+            this->timer_.start(IDLE_REFRESH_MS);
+        }
+    } else {
+        this->timer_.stop();
+    }
 }
 
 void CastEngine::sync_clients_() {
@@ -617,9 +652,9 @@ void CastEngine::sync_clients_() {
     for (Speaker& speaker : this->speakers_) {
         if (!speaker.facts.connected) {
             speaker.group.reset();
+            speaker.facts.in_cast = false;
             speaker.cant_play = false;
         }
-        speaker.facts.in_cast = this->cast_group_ && speaker.group == this->cast_group_;
     }
 
     // The library sets a group's volume and mute on the players active in it at that moment,
