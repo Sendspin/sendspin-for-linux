@@ -104,6 +104,7 @@ private:
     bool connect_stream_(QString* error);
     void on_async_started_(uint64_t generation);
     void on_async_failed_(uint64_t generation, const QString& reason);
+    void report_failure_(const QString& reason);
 
     static void on_state_changed(void* data, pw_stream_state old, pw_stream_state state,
                                  const char* error);
@@ -121,6 +122,7 @@ private:
     pw_stream* stream_{nullptr};
     QTimer retry_;
     QTimer start_timeout_;
+    bool failing_{false};  ///< a failed start_async() was reported and none has succeeded since
     std::atomic<uint64_t> generation_{0};
     std::atomic<int> state_{PW_STREAM_STATE_UNCONNECTED};
     std::atomic<bool> async_starting_{false};

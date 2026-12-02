@@ -194,9 +194,8 @@ private slots:
         QTRY_VERIFY(outputs.target().has_value());
 
         bool probed = false;
-        outputs.probe_formats_async(*outputs.target(), [&probed](SinkFormats /*formats*/) {
-            probed = true;
-        });
+        outputs.probe_formats_async(*outputs.target(),
+                                    [&probed](SinkFormats /*formats*/) { probed = true; });
         QTRY_VERIFY(probed);
     }
 };

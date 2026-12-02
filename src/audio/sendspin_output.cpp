@@ -196,7 +196,7 @@ void SendspinOutput::start_async() {
 
     QString error;
     if (!this->connect_stream_(&error)) {
-        qCWarning(lc_output, "no Sendspin output: %s", qUtf8Printable(error));
+        this->report_failure_(error);
         this->stop();
         this->retry_.start();
         return;
@@ -212,6 +212,7 @@ void SendspinOutput::on_async_started_(uint64_t generation) {
     }
     this->start_timeout_.stop();
     this->retry_.stop();
+    this->failing_ = false;
     emit this->started();
 }
 
@@ -219,9 +220,18 @@ void SendspinOutput::on_async_failed_(uint64_t generation, const QString& reason
     if (generation != this->generation_ || this->connected_.load()) {
         return;
     }
-    qCWarning(lc_output, "no Sendspin output: %s", qUtf8Printable(reason));
+    this->report_failure_(reason);
     this->stop();
     this->retry_.start();
+}
+
+void SendspinOutput::report_failure_(const QString& reason) {
+    // Once an outage: the retries, every 2 s, are debug
+    if (std::exchange(this->failing_, true)) {
+        qCDebug(lc_output, "still no Sendspin output: %s", qUtf8Printable(reason));
+    } else {
+        qCWarning(lc_output, "no Sendspin output: %s", qUtf8Printable(reason));
+    }
 }
 
 void SendspinOutput::stop() {
@@ -315,9 +325,9 @@ void SendspinOutput::on_state_changed(void* data, pw_stream_state /*old*/, pw_st
             self, [self, generation] { self->on_async_started_(generation); },
             Qt::QueuedConnection);
     } else if (gone && self->async_starting_.exchange(false)) {
-        const QString reason =
-            (error != nullptr) ? QString::fromUtf8(error)
-                               : QStringLiteral("PipeWire did not take the Sendspin output");
+        const QString reason = (error != nullptr)
+                                   ? QString::fromUtf8(error)
+                                   : QStringLiteral("PipeWire did not take the Sendspin output");
         QMetaObject::invokeMethod(
             self, [self, generation, reason] { self->on_async_failed_(generation, reason); },
             Qt::QueuedConnection);
