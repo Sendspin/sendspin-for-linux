@@ -66,19 +66,22 @@ void SourceFeed::write(const CapturedBlock& block) {
         return;
     }
 
-    std::array<int16_t, CHUNK_SAMPLES> pcm{};
+    static constexpr std::array<int16_t, CHUNK_SAMPLES> ZERO_PCM{};
+    std::array<int16_t, CHUNK_SAMPLES> pcm;
     const int64_t capture_time_us = block.capture_time_ns / 1000;
     for (size_t frame = 0; frame < block.frames; frame += CHUNK_FRAMES) {
         const size_t frames = std::min<size_t>(CHUNK_FRAMES, block.frames - frame);
         const size_t samples = frames * SendspinOutput::CHANNELS;
+        const int16_t* data = ZERO_PCM.data();
         if (!silent) {
             to_s16_dithered(block.samples + frame * SendspinOutput::CHANNELS, pcm.data(), samples,
                             this->dither_state_);
+            data = pcm.data();
         }
         const int64_t offset_us = static_cast<int64_t>(frame) * 1'000'000 / SendspinOutput::RATE;
         // A refusal (stream just closed, or the buffer full after a stall) drops the audio
-        this->role_.write_audio(reinterpret_cast<const uint8_t*>(pcm.data()),
-                                samples * sizeof(int16_t), capture_time_us + offset_us);
+        this->role_.write_audio(reinterpret_cast<const uint8_t*>(data), samples * sizeof(int16_t),
+                                capture_time_us + offset_us);
     }
 }
 

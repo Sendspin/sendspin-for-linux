@@ -31,16 +31,20 @@ void CastFeed::take(const CapturedBlock& block) {
     this->in_take_.store(true);
     GroupInput* input = this->rt_input_.load();
     if (!block.silent) {
-        this->last_sound_ns_.store(block.capture_time_ns);
+        this->last_sound_ns_.store(block.capture_time_ns, std::memory_order_relaxed);
     }
-    const Local local = this->play_along_ != nullptr ? this->local_.load() : Local::NOTHING;
+    const Local local = this->play_along_ != nullptr
+                            ? this->local_.load(std::memory_order_relaxed)
+                            : Local::NOTHING;
     if (input != nullptr) {
-        if (!block.silent) {
-            this->streaming_.store(true);
+        bool streaming = this->streaming_.load(std::memory_order_acquire);
+        if (!block.silent && !streaming) {
+            this->streaming_.store(true, std::memory_order_release);
+            streaming = true;
         }
         // Silence inside a run is written, to keep its timeline; silence outside one is not,
         // or it would start a run
-        if (this->streaming_.load()) {
+        if (streaming) {
             const WriteResult result = input->write(block.samples, block.frames);
             // Short with OPEN, the input played its latency down: the rest plays within what
             // it staged
@@ -48,9 +52,9 @@ void CastFeed::take(const CapturedBlock& block) {
             this->written_frames_.fetch_add(taken, std::memory_order_relaxed);
             this->dropped_frames_.fetch_add(block.frames - taken, std::memory_order_relaxed);
             if (result.state == InputState::STOP_LATCHED) {
-                this->stop_latched_.store(true);
+                this->stop_latched_.store(true, std::memory_order_release);
             } else if (result.state == InputState::CLOSED) {
-                this->closed_.store(true);
+                this->closed_.store(true, std::memory_order_release);
             }
             if (local == Local::GROUP && result.frames != 0) {
                 // The head is the end of what this write staged, and its latency says when that
@@ -74,7 +78,7 @@ void CastFeed::take(const CapturedBlock& block) {
         (void)this->play_along_->write(block.samples, block.frames,
                                        block.capture_time_ns + this->direct_lead_ns_);
     }
-    this->in_take_.store(false);
+    this->in_take_.store(false, std::memory_order_release);
 }
 
 void CastFeed::attach(std::shared_ptr<GroupInput> input) {
