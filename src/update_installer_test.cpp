@@ -135,6 +135,7 @@ private slots:
         QTest::newRow("no package from a package manager") << "package";
         QTest::newRow("no signing key on this machine") << "key";
         QTest::newRow("no pkexec") << "pkexec";
+        QTest::newRow("no gpgv") << "gpgv";
         QTest::newRow("an image-based system") << "image";
         QTest::newRow("no package for this release of the distro") << "distro";
         QTest::newRow("a release without a signature") << "signature";
@@ -149,6 +150,8 @@ private slots:
             machine.system.key.clear();
         } else if (missing == "pkexec") {
             machine.system.pkexec.clear();
+        } else if (missing == "gpgv") {
+            machine.system.gpgv.clear();
         } else if (missing == "image") {
             machine.system.image_based = true;
         } else if (missing == "distro") {
@@ -275,6 +278,26 @@ private slots:
         UpdateInstaller installer(machine.system);
         QVERIFY(probe(installer));
         install(installer, release_of(server));
+        QCOMPARE(installer.state(), State::FAILED);
+        QCOMPARE(installer.failure(), Failure::DOWNLOAD);
+        QVERIFY(machine.ran().isEmpty());
+    }
+
+    // The package's name has no place in the download's directory
+    void aFileThatCannotBeWrittenFailsIt() {
+        const ReleaseServer server;
+        const UpdateMachine machine;
+        UpdateInstaller::System system = machine.system;
+        system.cpu = QStringLiteral("no/such");
+        UpdateInstaller installer(system);
+        QVERIFY(probe(installer));
+        Release release = release_of(server);
+        const QString package =
+            update::package_name(release.version, system.os_id, system.os_version, system.cpu);
+        QVERIFY(!package.isEmpty());
+        release.files[package] = release.files.value(ReleaseServer::PACKAGE);
+        QVERIFY(installer.can_install(release));
+        install(installer, release);
         QCOMPARE(installer.state(), State::FAILED);
         QCOMPARE(installer.failure(), Failure::DOWNLOAD);
         QVERIFY(machine.ran().isEmpty());

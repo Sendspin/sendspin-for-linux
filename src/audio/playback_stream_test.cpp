@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -362,6 +363,34 @@ private slots:
         const size_t again = play(stream, 300);
         QVERIFY(stream.is_open());
         QTRY_COMPARE(heard.played_frames.load(), before + again);
+    }
+
+    void stopWhileFormatChangeDrainsDoesNotReopen() {
+        SendspinOutput sink(nullptr, SINK);
+        if (!sink.start()) {
+            SKIP_UNLESS_REQUIRED("no PipeWire daemon");
+        }
+        PlaybackStream stream(nullptr, "sendspin-test-player");
+        stream.set_target(SINK);
+        // Fill the ring at 48 kHz so a 44.1 kHz write blocks waiting for drain
+        const std::vector<uint8_t> chunk(48000 / 1000 * 60 * 4, 0);
+        QVERIFY(stream.write(chunk.data(), chunk.size(), {.rate = 48000, .channels = 2, .bits = 16},
+                             500) > 0);
+        QVERIFY(stream.is_open());
+
+        std::atomic<bool> started{false};
+        std::thread writer([&] {
+            started.store(true);
+            (void)stream.write(chunk.data(), chunk.size(),
+                               {.rate = 44100, .channels = 2, .bits = 16}, 500);
+        });
+        while (!started.load()) {
+            std::this_thread::yield();
+        }
+        QTest::qWait(5);
+        stream.stop();
+        writer.join();
+        QVERIFY(!stream.is_open());
     }
 };
 
