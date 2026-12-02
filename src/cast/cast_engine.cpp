@@ -117,11 +117,12 @@ private:
     template <typename Fn>
     void post(Fn fn) {
         CastEngine* engine = this->engine_;
-        // Dropped if the engine's server is gone by the time it runs
+        const uint64_t generation = engine->server_generation_.load();
+        // Dropped if the engine's server is gone or restarted by the time it runs
         QMetaObject::invokeMethod(
             engine,
-            [engine, fn = std::move(fn)] {
-                if (engine->server_) {
+            [engine, generation, fn = std::move(fn)] {
+                if (engine->server_ && engine->server_generation_.load() == generation) {
                     fn(*engine);
                 }
             },
@@ -274,6 +275,7 @@ void CastEngine::stop() {
     this->release_cast_();
     // Joins the dispatch thread, so no callback runs past here
     this->server_.reset();
+    this->server_generation_.fetch_add(1);
     for (Speaker& speaker : this->speakers_) {
         speaker.listed = false;
         speaker.facts.connected = false;
