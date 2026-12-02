@@ -76,18 +76,22 @@ private slots:
         QTRY_VERIFY(rig.engine->feed().input() != nullptr);
         // The speaker buffer is the library's
         QVERIFY(rig.engine->feed().input()->latency_us() > 0);
+        // It admits nothing until the server has attached it to the group
+        QTRY_COMPARE(rig.engine->feed().input()->state(), sendspin::server::InputState::OPEN);
 
-        rig.play(500);
+        // All of what played went to the group. How much that is depends on the machine.
+        const uint64_t played = rig.play(500);
+        QVERIFY(played > 0);
         QVERIFY(rig.engine->playing());
-        QCOMPARE(rig.engine->feed().written_frames(), 24000U);
+        QCOMPARE(rig.engine->feed().written_frames(), played);
         QCOMPARE(rig.engine->feed().dropped_frames(), 0U);
 
         rig.engine->remove(peer.id());
         QCOMPARE(rig.check(peer.id()), Check::EMPTY);
         // The input is held only while a speaker is added
         QVERIFY(rig.engine->feed().input() == nullptr);
-        rig.play(300);
-        QCOMPARE(rig.engine->feed().written_frames(), 24000U);
+        QVERIFY(rig.play(300) > 0);
+        QCOMPARE(rig.engine->feed().written_frames(), played);
         QVERIFY(!rig.engine->playing());
     }
 
