@@ -238,6 +238,39 @@ private slots:
         QVERIFY(rig.engine->feed().input() == nullptr);
     }
 
+    // Paired, so adding it moves it at once, with no approval first. The group it leaves is
+    // reported before the one it joins, and neither is the speaker's own doing.
+    void aQuickAddAndRemoveOfAPairedSpeakerBesideAnotherLeavesItOut() {
+        QTemporaryDir second_dir;
+        const uint16_t second_port = free_port();
+        Peer first(this->speaker_dir_->path(), this->port_, true);
+        Peer second(second_dir.path(), second_port, false, "Bedroom");
+        Rig rig(this->app_dir_->path(), this->port_, second_port);
+        QVERIFY(rig.engine->start(0, false));
+        QTRY_VERIFY(rig.row(first.id()) != nullptr);
+        QTRY_VERIFY(rig.row(second.id()) != nullptr);
+        // The group outlives the second speaker's leaving
+        rig.engine->add(first.id());
+        QTRY_COMPARE(rig.check(first.id()), Check::FILLED);
+
+        QSignalSpy code_needed(rig.engine.get(), &CastEngine::pairingCodeNeeded);
+        rig.engine->add(second.id());
+        QTRY_COMPARE(code_needed.count(), 1);
+        QTRY_VERIFY(!second.pairing_code.isEmpty());
+        QVERIFY(rig.engine->submitPairingCode(second.id(), second.pairing_code));
+        QTRY_COMPARE_WITH_TIMEOUT(rig.check(second.id()), Check::FILLED, 30000);
+        rig.engine->remove(second.id());
+        // It has left, and that step's window is over
+        QTest::qWait(1000);
+
+        rig.engine->add(second.id());
+        rig.engine->remove(second.id());
+        QTest::qWait(3000);
+        QVERIFY(!rig.row(second.id())->in_group);
+        QCOMPARE(rig.check(second.id()), Check::EMPTY);
+        QVERIFY(rig.row(first.id())->in_group);
+    }
+
     // The last member's client/leave makes the server stop the group; the feed acknowledges it,
     // and the next sound plays again
     void aStopByTheServerIsAcknowledgedAndSoundPlaysAgain() {

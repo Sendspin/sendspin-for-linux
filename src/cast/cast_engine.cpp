@@ -276,6 +276,7 @@ void CastEngine::stop() {
     for (Speaker& speaker : this->speakers_) {
         speaker.listed = false;
         speaker.facts.connected = false;
+        speaker.facts.in_cast = false;
         speaker.group.reset();
     }
 }
@@ -468,6 +469,7 @@ void CastEngine::on_disconnected_(const ClientInfo& info, const ClientDisconnect
         }
         speaker->left_as = speaker_menu::after_disconnect(disconnect);
         speaker->group.reset();
+        speaker->facts.in_cast = false;
         speaker->busy_until_ns = 0;
         speaker->cant_play = false;
         speaker->pairing_asked = false;
@@ -515,24 +517,26 @@ void CastEngine::on_group_changed_(const GroupInfo& group) {
             continue;
         }
         const bool member = contains(group.client_ids, speaker.client_id);
-        const bool was_member = speaker.group == group.id;
+        const bool was_member = is_cast ? speaker.facts.in_cast : speaker.group == group.id;
         if (member == was_member) {
+            continue;
+        }
+        if (member) {
+            speaker.group = group.id;
+        } else if (speaker.group == group.id) {
+            speaker.group.reset();
+        }
+        if (!is_cast) {
             continue;
         }
         const bool ours = now_ns < speaker.busy_until_ns;
         speaker.busy_until_ns = 0;
-        if (member) {
-            speaker.group = group.id;
-        } else {
-            speaker.group.reset();
-        }
+        speaker.facts.in_cast = member;
         // The speaker's own `switch` button took it into or out of the cast group: the person
         // at the speaker chose. A speaker that went away was taken out of its group before.
-        const bool by_itself = is_cast && !ours && speaker.facts.ticked != member;
-        if (is_cast) {
-            qCInfo(lc_cast, "%s %s the group%s", qUtf8Printable(speaker.name),
-                   member ? "joined" : "left", by_itself ? " by itself" : "");
-        }
+        const bool by_itself = !ours && speaker.facts.ticked != member;
+        qCInfo(lc_cast, "%s %s the group%s", qUtf8Printable(speaker.name),
+               member ? "joined" : "left", by_itself ? " by itself" : "");
         if (by_itself) {
             this->set_ticked_(speaker, member);
         }
@@ -617,9 +621,9 @@ void CastEngine::sync_clients_() {
     for (Speaker& speaker : this->speakers_) {
         if (!speaker.facts.connected) {
             speaker.group.reset();
+            speaker.facts.in_cast = false;
             speaker.cant_play = false;
         }
-        speaker.facts.in_cast = this->cast_group_ && speaker.group == this->cast_group_;
     }
 
     // The library sets a group's volume and mute on the players active in it at that moment,
