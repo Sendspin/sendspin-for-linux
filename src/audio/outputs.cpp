@@ -667,24 +667,36 @@ int Outputs::on_default(void* data, uint32_t /*subject*/, const char* key, const
                    : QJsonDocument::fromJson(value).object().value("name").toString().toUtf8();
     };
     // No key: everything was removed
-    if (key == nullptr || std::strcmp(key, "default.configured.audio.sink") == 0) {
+    const bool configured =
+        key == nullptr || std::strcmp(key, "default.configured.audio.sink") == 0;
+    const bool current = key == nullptr || std::strcmp(key, "default.audio.sink") == 0;
+    if (configured) {
         self->configured_sink_ = key == nullptr ? QByteArray() : name();
     }
-    if (key == nullptr || std::strcmp(key, "default.audio.sink") == 0) {
+    if (current) {
         self->default_sink_ = key == nullptr ? QByteArray() : name();
         if (!self->default_sink_.isEmpty() && self->default_sink_ != self->own_sink_) {
             self->last_default_ = self->default_sink_;
         }
     }
-    self->changed_();
+    // The sources and the video devices are in here too
+    if (configured || current) {
+        self->changed_();
+    }
     return 0;
 }
 
 int Outputs::on_setting(void* data, uint32_t /*subject*/, const char* key, const char* /*type*/,
                         const char* value) {
     auto* self = static_cast<Outputs*>(data);
-    if (key == nullptr || value == nullptr) {
+    if (key == nullptr) {
+        // Everything was removed
+        self->clock_ = {};
         return 0;
+    }
+    // A removed setting is one that allows everything and forces nothing
+    if (value == nullptr) {
+        value = "";
     }
     if (std::strcmp(key, "clock.rate") == 0) {
         if (const int rate = std::atoi(value); rate > 0) {

@@ -151,8 +151,8 @@ size_t PlaybackStream::write(const uint8_t* data, size_t length, const Format& f
         }
     }
 
-    if (!this->gate_warned_ && clock_ns(CLOCK_MONOTONIC) >= this->gate_until_ns_.load() &&
-        !(this->gain_applied_.load() && this->mute_applied_.load())) {
+    if (!this->gate_warned_ && !(this->gain_applied_.load() && this->mute_applied_.load()) &&
+        clock_ns(CLOCK_MONOTONIC) >= this->gate_until_ns_.load()) {
         this->gate_warned_ = true;
         qCWarning(lc_playback, "the stream does not take its volume; silent unless at full volume");
     }

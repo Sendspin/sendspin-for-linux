@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 class SourceFeedTest : public QObject {
@@ -37,6 +38,18 @@ private slots:
             dithered = dithered || out[i] != static_cast<int16_t>(std::lround(exact));
         }
         QVERIFY(dithered);
+    }
+
+    void whatIsNoNumberIsSilence() {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        const std::array<float, 3> in{nan, inf, -inf};
+        std::array<int16_t, 3> out{1, 1, 1};
+        uint32_t state = 1;
+        to_s16_dithered(in.data(), out.data(), in.size(), state);
+        QCOMPARE(out[0], int16_t{0});
+        QCOMPARE(out[1], int16_t{32767});
+        QCOMPARE(out[2], int16_t{-32768});
     }
 
     void fullScaleClamps() {

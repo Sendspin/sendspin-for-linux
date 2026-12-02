@@ -29,6 +29,10 @@ constexpr int SOCKETS_PER_DIR = 10;
 
 QStringList discord_socket_paths(const QString& runtime_dir) {
     QStringList paths;
+    // Without one the paths would be the root directory's
+    if (runtime_dir.isEmpty()) {
+        return paths;
+    }
     for (const char* dir : {"", "/app/com.discordapp.Discord", "/app/com.discordapp.DiscordCanary",
                             "/snap.discord"}) {
         for (int i = 0; i < SOCKETS_PER_DIR; i++) {
@@ -213,7 +217,10 @@ void DiscordIpc::send_(qint32 opcode, const QByteArray& payload) {
 }
 
 void DiscordIpc::flush_() {
-    if (!this->ready_ || this->pace_.isActive() || this->wanted_ == this->sent_ ||
+    // Ready outlasts the connection by a turn of the loop, and by a hang-up still in flight;
+    // on_unconnected_() connects again for what is wanted then
+    if (!this->ready_ || this->socket_.state() != QLocalSocket::ConnectedState ||
+        this->pace_.isActive() || this->wanted_ == this->sent_ ||
         (!this->refused_.isEmpty() && this->wanted_ == this->refused_)) {
         return;
     }

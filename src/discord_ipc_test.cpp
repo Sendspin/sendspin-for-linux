@@ -34,6 +34,8 @@ private slots:
         QCOMPARE(paths.at(20), "/run/user/1000/app/com.discordapp.DiscordCanary/discord-ipc-0");
         QCOMPARE(paths.at(30), "/run/user/1000/snap.discord/discord-ipc-0");
         QCOMPARE(paths.at(39), "/run/user/1000/snap.discord/discord-ipc-9");
+        // Not the root directory's
+        QVERIFY(discord_socket_paths({}).isEmpty());
     }
 
     void nothingConnectsWithoutAnActivity() {
