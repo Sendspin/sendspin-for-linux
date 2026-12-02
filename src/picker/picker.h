@@ -82,28 +82,30 @@ public:
     bool looking() const;
 
     QString local_id() const;
-    QString local_name() const;
+    QString local_name() const {
+        return this->cached_local_name_;
+    }
     Check local_check() const {
-        return static_cast<Check>(this->local_row_().check);
+        return static_cast<Check>(this->cached_local_row_.check);
     }
     bool local_clickable() const {
-        return this->local_row_().click != speaker_menu::Click::NONE;
+        return this->cached_local_row_.click != speaker_menu::Click::NONE;
     }
     QString local_status_text() const {
-        return SpeakerModel::status_text(this->local_row_().status);
+        return SpeakerModel::status_text(this->cached_local_row_.status);
     }
     bool local_warning() const {
-        return this->local_row_().warning;
+        return this->cached_local_row_.warning;
     }
 
     bool server_shown() const {
-        return !this->server_().name.isEmpty();
+        return !this->cached_server_.name.isEmpty();
     }
     QString server_name() const {
-        return this->server_().name;
+        return this->cached_server_.name;
     }
     QString server_caption() const {
-        return server_caption(this->server_(), this->pc_name_);
+        return server_caption(this->cached_server_, this->pc_name_);
     }
     QString server_status_text() const;
     bool server_highlighted() const;
@@ -146,7 +148,7 @@ signals:
 
 private:
     speaker_menu::State state_() const;
-    speaker_menu::Row local_row_() const;
+    speaker_menu::Row local_row_(int group_count) const;
     Server server_() const;
     void apply_(const speaker_menu::Plan& plan);
     void refresh_();
@@ -167,6 +169,11 @@ private:
     /// The server this PC last paired with, which stays listed while it is away
     QString paired_server_;
     speaker_menu::Route route_{speaker_menu::Route::DIRECT};
+    /// Cached on refresh_() so QML property reads avoid repeated PipeWire locks and state rebuilds
+    speaker_menu::Row cached_local_row_;
+    QString cached_local_name_;
+    Server cached_server_;
+    bool cached_own_is_default_{false};
     /// A choice is being carried out: the engine's changes on the way are not the speakers' own
     bool applying_{false};
 };

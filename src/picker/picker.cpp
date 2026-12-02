@@ -103,15 +103,14 @@ speaker_menu::State Picker::state_() const {
     return state;
 }
 
-speaker_menu::Row Picker::local_row_() const {
+speaker_menu::Row Picker::local_row_(int group_count) const {
     // The engine plays along on it, and knows when it can't: an output slower than the speaker
     // buffer
     speaker_menu::Output output = this->cast_.local_output();
     output.in_group = this->local_ticked_;
     output.plays = output.plays && this->local_ticked_;
-    return speaker_menu::row(output,
-                             {.plays_groupable = this->route_ != Route::SERVER,
-                              .group_count = static_cast<int>(this->state_().group.size())});
+    return speaker_menu::row(
+        output, {.plays_groupable = this->route_ != Route::SERVER, .group_count = group_count});
 }
 
 Picker::Server Picker::server_() const {
@@ -138,7 +137,7 @@ Picker::Dot Picker::dot() const {
     // An app routed to the Sendspin output by hand makes it an output in use too, so the dot
     // never contradicts the tray icon
     const bool plays = this->sendspin_plays();
-    return static_cast<Dot>(speaker_menu::dot(this->outputs_.own_is_default() || plays, plays));
+    return static_cast<Dot>(speaker_menu::dot(this->cached_own_is_default_ || plays, plays));
 }
 
 QString Picker::dot_text(Dot dot) {
@@ -175,19 +174,14 @@ QString Picker::local_id() const {
     return QLatin1String(LOCAL);
 }
 
-QString Picker::local_name() const {
-    const std::optional<OutputSink> local = this->outputs_.local();
-    return local ? local->description : tr("This PC");
-}
-
 QString Picker::server_status_text() const {
-    const Server server = this->server_();
+    const Server& server = this->cached_server_;
     return SpeakerModel::status_text(
         speaker_menu::row(speaker_menu::server(server.chosen, server.connected), {}).status);
 }
 
 bool Picker::server_highlighted() const {
-    const Server server = this->server_();
+    const Server& server = this->cached_server_;
     speaker_menu::Output output = speaker_menu::server(server.chosen, server.connected);
     // Its icon says the stream is open, which is more than connected
     output.plays = output.plays && server.streaming;
@@ -195,8 +189,7 @@ bool Picker::server_highlighted() const {
 }
 
 bool Picker::server_choosable() const {
-    const Server server = this->server_();
-    return server.paired && !server.chosen;
+    return this->cached_server_.paired && !this->cached_server_.chosen;
 }
 
 QString Picker::grouped_code(const QString& code) {
@@ -383,6 +376,10 @@ void Picker::refresh_() {
         this->paired_server_ = server.name;
         settings().setValue(SETTING_PAIRED_SERVER, server.name);
     }
+    this->cached_server_ = server;
+    this->cached_local_name_ = local ? local->description : tr("This PC");
+    this->cached_local_row_ = this->local_row_(static_cast<int>(state.group.size()));
+    this->cached_own_is_default_ = this->outputs_.own_is_default();
     emit this->changed();
 }
 
