@@ -1,6 +1,7 @@
 #include "cast/cast_engine.h"
 
 #include "cast/test_peer.h"
+#include "skip_unless_required.h"
 
 #include <QElapsedTimer>
 #include <QScopeGuard>
@@ -528,6 +529,31 @@ private slots:
         rig.engine->setLocalInGroup(false);
         rig.engine->feed().take({tone.data(), BLOCK, SendspinOutput::RATE, raw_now_ns(), false});
         QCOMPARE(play_along.queued_frames(), left);
+    }
+
+    // With no speaker found or added nothing else keeps the engine looking for sound
+    void thisPcPlaysAgainOnceTickedWithNoSpeakerAround() {
+        SendspinOutput sink(nullptr, "sendspin-test-cast-sink");
+        if (!sink.start()) {
+            SKIP_UNLESS_REQUIRED("no PipeWire daemon");
+        }
+        SendspinOutput output;
+        CastEngine engine(this->app_dir_->path().toStdString(), output);
+        QVERIFY(engine.start(0, false));
+        engine.set_local_target(QByteArray("sendspin-test-cast-sink"));
+        engine.setLocalInGroup(false);
+        // Long enough for the engine to have nothing left to wait for
+        QTest::qWait(1000);
+
+        engine.setLocalInGroup(true);
+        const std::vector<float> tone(480 * SendspinOutput::CHANNELS, 0.25F);
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 5000 && !engine.play_along().is_open()) {
+            engine.feed().take({tone.data(), 480, SendspinOutput::RATE, raw_now_ns(), false});
+            QTest::qWait(10);
+        }
+        QVERIFY(engine.play_along().is_open());
     }
 
     // Beside a speaker it takes the group's volume and mute; alone the desktop's is all there is

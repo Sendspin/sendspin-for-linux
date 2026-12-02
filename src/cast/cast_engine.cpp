@@ -394,7 +394,10 @@ void CastEngine::set_local_target(const std::optional<QByteArray>& target) {
 void CastEngine::refresh_local_() {
     // Not refresh_(): the speakers' rows have not changed
     if (this->server_) {
-        this->update_local_(raw_now_ns());
+        const int64_t now_ns = raw_now_ns();
+        this->update_local_(now_ns);
+        // This PC's output may be all there is to poll for
+        this->pace_(now_ns);
     }
 }
 
@@ -587,15 +590,22 @@ void CastEngine::refresh_() {
         this->send_group_levels_();
     }
     this->publish_rows_();
+    this->pace_(now_ns);
+}
 
+/// The timer is for what no event reports: sound that starts and stops, a step's window, a
+/// found speaker that went away. With none of those to wait for it stops.
+void CastEngine::pace_(int64_t now_ns) {
     const bool active = this->cast_group_.has_value() || this->feed_.input() != nullptr ||
                         this->local_plays_ || now_ns < this->cast_deadline_ns_ ||
                         now_ns < this->levels_until_ns_ ||
-                        std::ranges::any_of(this->speakers_, [now_ns](const Speaker& speaker) {
-                            return speaker.facts.ticked || now_ns < speaker.busy_until_ns;
-                        });
-    const bool any_listed = std::ranges::any_of(
-        this->speakers_, [](const Speaker& speaker) { return speaker.listed; });
+                        std::ranges::any_of(
+                            this->speakers_,
+                            [now_ns](const Speaker& speaker) {
+                                return speaker.facts.ticked || now_ns < speaker.busy_until_ns;
+                            });
+    const bool any_listed =
+        std::ranges::any_of(this->speakers_, [](const Speaker& speaker) { return speaker.listed; });
     if (active) {
         if (!this->timer_.isActive() || this->timer_.interval() != REFRESH_MS) {
             this->timer_.start(REFRESH_MS);
