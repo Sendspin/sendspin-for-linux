@@ -420,6 +420,20 @@ private slots:
         QTest::qWait(200);
         QCOMPARE(input_latency_ns(output.node_id()), 250000000);
     }
+
+    void startsAsynchronously() {
+        SendspinOutput probe(nullptr, TEST_NODE);
+        START_OR_SKIP(probe);
+        probe.stop();
+
+        SendspinOutput output(nullptr, TEST_NODE);
+        QSignalSpy started(&output, &SendspinOutput::started);
+        output.start_async();
+        QTRY_COMPARE(started.count(), 1);
+        QVERIFY(output.node_id() != PW_ID_ANY);
+        output.stop();
+        QCOMPARE(output.node_id(), PW_ID_ANY);
+    }
 };
 
 QTEST_GUILESS_MAIN(SendspinOutputTest)

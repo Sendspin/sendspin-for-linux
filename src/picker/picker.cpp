@@ -74,7 +74,6 @@ Picker::Picker(CastEngine& cast, Client& client, Outputs& outputs, QObject* pare
             this->refresh_();
         }
     });
-    this->timer_.start();
     // What was chosen before this start is no change of route
     this->route_ = speaker_menu::route(this->state_());
     this->refresh_();
@@ -355,6 +354,21 @@ void Picker::refresh_() {
     }
     // The server gets the PC's sound only while it is chosen
     this->client_.source().set_silenced(this->route_ != Route::SERVER);
+    // Only a chosen server's stream and signal are shown. The stream outlives its connection by a
+    // tick, and must be seen to close.
+    const SourceFeed& source = this->client_.source();
+    const Client::State connection = this->client_.state();
+    const bool poll_source = this->route_ == Route::SERVER &&
+                             (connection == Client::State::Connected ||
+                              connection == Client::State::Pairing || source.streaming());
+    if (poll_source && !this->timer_.isActive()) {
+        // What the rows show from here on
+        this->source_streaming_ = source.streaming();
+        this->source_signal_ = source.signal();
+        this->timer_.start();
+    } else if (!poll_source) {
+        this->timer_.stop();
+    }
     // Its own republished rows must not come back in here
     this->applying_ = true;
     this->cast_.set_plays_groupable(this->route_ != Route::SERVER);
