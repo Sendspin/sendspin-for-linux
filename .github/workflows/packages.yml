@@ -19,14 +19,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Outside the workspace, where the container and the cache action agree on its path
-  CCACHE_DIR: /ccache
-  CCACHE_MAXSIZE: 300M
-  LAUNCHER: >-
-    ${{ inputs.cache && '-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
-    || '' }}
-
 jobs:
   source:
     name: Source tarball, built offline
@@ -35,6 +27,14 @@ jobs:
       image: registry.fedoraproject.org/fedora:44
       # unshare -n, below
       options: --cap-add=SYS_ADMIN
+    # On the jobs that use it, not the workflow: Flathub's builder takes CCACHE_DIR for its own
+    env: &ccache
+      # Outside the workspace, where the container and the cache action agree on its path
+      CCACHE_DIR: /ccache
+      CCACHE_MAXSIZE: 300M
+      LAUNCHER: >-
+        ${{ inputs.cache &&
+        '-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache' || '' }}
     outputs:
       version: ${{ steps.vendor.outputs.version }}
     steps:
@@ -83,6 +83,7 @@ jobs:
     needs: source
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
+    env: *ccache
     strategy:
       fail-fast: false
       matrix:
