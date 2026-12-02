@@ -12,28 +12,12 @@ ColumnLayout {
 
     Label { text: qsTr("Device name") }
     TextField {
-        id: deviceNameField
         Layout.fillWidth: true
         placeholderText: page.settings.defaultDeviceName
         Accessible.name: qsTr("Device name")
         // Not bound: an emptied field stays empty, and means the default
         Component.onCompleted: text = page.settings.deviceName
-        onTextEdited: nameDebounce.restart()
-        onEditingFinished: {
-            nameDebounce.stop()
-            page.settings.deviceName = text
-        }
-        Component.onDestruction: {
-            if (nameDebounce.running) {
-                nameDebounce.stop()
-                page.settings.deviceName = text
-            }
-        }
-    }
-    Timer {
-        id: nameDebounce
-        interval: 300
-        onTriggered: page.settings.deviceName = deviceNameField.text
+        onTextEdited: page.settings.deviceName = text
     }
     Label {
         Layout.fillWidth: true
