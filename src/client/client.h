@@ -165,6 +165,7 @@ private:
 
     // What was last signalled
     State state_{State::Stopped};
+    std::string server_name_raw_;
     QString server_name_;
     QString pairing_code_;
     bool approval_needed_{false};
