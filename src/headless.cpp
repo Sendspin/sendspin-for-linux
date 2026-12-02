@@ -139,7 +139,8 @@ int run_update(QCoreApplication& qt, const char* version) {
 }  // namespace
 
 void quit_on_signal() {
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, signal_fds) != 0) {
+    // Not for the processes the app starts, and never a handler that waits
+    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, signal_fds) != 0) {
         return;
     }
     QCoreApplication* qt = QCoreApplication::instance();
