@@ -182,7 +182,7 @@ std::optional<int> run_headless(int argc, char** argv, const char* version) {
     QTextStream err(stderr);
     // The app and this are the same Sendspin output and the same server
     SingleInstance instance(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation));
-    if (!instance.claim()) {
+    if (!instance.claim({}, false)) {
         err << "Sendspin is already running; quit it first.\n";
         return 1;
     }
