@@ -109,9 +109,8 @@ speaker_menu::Row Picker::local_row_(int group_count) const {
     speaker_menu::Output output = this->cast_.local_output();
     output.in_group = this->local_ticked_;
     output.plays = output.plays && this->local_ticked_;
-    return speaker_menu::row(output,
-                             {.plays_groupable = this->route_ != Route::SERVER,
-                              .group_count = group_count});
+    return speaker_menu::row(
+        output, {.plays_groupable = this->route_ != Route::SERVER, .group_count = group_count});
 }
 
 Picker::Server Picker::server_() const {
