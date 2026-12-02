@@ -73,7 +73,7 @@ App::App(const std::filesystem::path& data_dir, QObject* parent)
       client_({.name = SettingsModel::stored_device_name(),
                .port = Client::free_port(),
                .unpaired_access = SettingsModel::stored_unpaired_access(),
-               .player_formats = this->probe_formats_(),
+               .player_formats = {},
                .player_volume = static_cast<uint8_t>(
                    std::clamp(conf().value(SETTING_VOLUME, 100).toInt(), 0, 100)),
                .player_muted = conf().value(SETTING_MUTED, false).toBool()},
@@ -179,29 +179,42 @@ App::~App() {
 }
 
 void App::start() {
-    QString error;
-    if (!this->output_.start(&error)) {
-        qCWarning(lc_app, "no Sendspin output: %s", qUtf8Printable(error));
-    }
+    this->output_.start_async();
     // What the entry starts may have changed since it was written
     autostart::refresh({}, &this->settings_, [this] { emit this->settings_.openAtLoginChanged(); });
-    // First: its client_id comes with its start
-    this->client_.start();
-    // Our server never connects to our own client
-    this->cast_.set_own_client(this->client_.port(), this->client_.client_id().toStdString());
-    if (!this->cast_.start()) {
-        qCWarning(lc_app, "casting to speakers is unavailable");
+    this->outputs_.set_chosen(SettingsModel::stored_output());
+    connect(&this->outputs_, &Outputs::ready, this, &App::on_outputs_ready_, Qt::UniqueConnection);
+    connect(&this->outputs_, &Outputs::startFailed, this, &App::on_outputs_failed_,
+            Qt::UniqueConnection);
+    this->outputs_.start_async();
+}
+
+void App::on_outputs_failed_() {
+    if (!this->services_started_) {
+        qCWarning(lc_app, "PipeWire's outputs cannot be listed");
+        this->start_services_(player_formats({}, {}));
     }
 }
 
-std::vector<sendspin::AudioSupportedFormatObject> App::probe_formats_() {
-    if (!this->outputs_.start()) {
-        qCWarning(lc_app, "PipeWire's outputs cannot be listed");
+void App::on_outputs_ready_() {
+    if (this->services_started_) {
+        return;
     }
-    this->outputs_.set_chosen(SettingsModel::stored_output());
     const auto target = this->outputs_.target();
-    auto formats = player_formats(target ? this->outputs_.formats(*target) : SinkFormats{},
-                                  this->outputs_.clock());
+    if (!target) {
+        this->start_services_(player_formats({}, this->outputs_.clock()));
+        return;
+    }
+    this->outputs_.probe_formats_async(*target, [this](SinkFormats sink_formats) {
+        this->start_services_(player_formats(sink_formats, this->outputs_.clock()));
+    });
+}
+
+void App::start_services_(std::vector<sendspin::AudioSupportedFormatObject> formats) {
+    if (this->services_started_) {
+        return;
+    }
+    this->services_started_ = true;
     QStringList listed;
     for (const auto& format : formats) {
         if (format.codec == sendspin::SendspinCodecFormat::FLAC) {
@@ -209,7 +222,14 @@ std::vector<sendspin::AudioSupportedFormatObject> App::probe_formats_() {
         }
     }
     qCDebug(lc_app, "the player takes %s, as FLAC or PCM", qUtf8Printable(listed.join(u' ')));
-    return formats;
+    this->client_.set_player_formats(std::move(formats));
+    // First: its client_id comes with its start
+    this->client_.start();
+    // Our server never connects to our own client
+    this->cast_.set_own_client(this->client_.port(), this->client_.client_id().toStdString());
+    if (!this->cast_.start()) {
+        qCWarning(lc_app, "casting to speakers is unavailable");
+    }
 }
 
 QString App::tray_icon_name(bool sendspin_plays) {
