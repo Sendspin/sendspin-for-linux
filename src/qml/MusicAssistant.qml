@@ -176,6 +176,12 @@ ScrollView {
             checked: page.settings.unpairedAccess
             onToggled: page.settings.unpairedAccess = checked
         }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            opacity: 0.7
+            text: qsTr("While this is on, any Sendspin server on this network can play to this PC. Using this PC's sound as an input always needs pairing.")
+        }
         Switch {
             text: qsTr("Show what plays here in the desktop's media controls")
             checked: page.settings.mediaControls

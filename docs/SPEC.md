@@ -119,7 +119,9 @@ one there.
   digits (selectable, with a Copy button) or as a QR code, whichever the server asked for; Allow
   pairing, when the library holds
   pairing back; the servers this PC paired with, from the app's own record of `on_paired()`;
-  Copy pairing token; allow playback without pairing (on by default); media controls on/off;
+  Copy pairing token; allow playback without pairing (on by default), with a line saying that
+  while it is on any Sendspin server on the network can play to this PC, and that using it as an
+  input always needs pairing; media controls on/off;
   a notification when a track starts playing here (off by default);
   show what plays here in Discord (off by default), with a line saying it shares what you're
   listening to with your Discord friends. See [Discord](#discord).
