@@ -173,9 +173,8 @@ bool UpdateInstaller::can_install(const Release& release) const {
     return this->probed_ && !this->system_.sandboxed && !this->system_.image_based &&
            this->origin_ == Origin::LOCAL && !this->system_.key.isEmpty() &&
            !this->system_.pkexec.isEmpty() && !this->system_.gpgv.isEmpty() &&
-           QFileInfo::exists(this->system_.helper) &&
-           !package.isEmpty() && release.files.contains(package) &&
-           release.files.contains(QLatin1String(SUMS)) &&
+           QFileInfo::exists(this->system_.helper) && !package.isEmpty() &&
+           release.files.contains(package) && release.files.contains(QLatin1String(SUMS)) &&
            release.files.contains(QLatin1String(SIGNATURE));
 }
 
