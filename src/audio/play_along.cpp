@@ -277,8 +277,7 @@ void PlayAlong::render(float* out, uint32_t frames, int64_t heard_ns) {
         // Lateness is counted on this block's timeline, which the next block need not continue
         if (resyncing && error_ns > 0 && marks != marks_written) {
             const uint64_t block_end = this->marks_[marks % QUEUE_BLOCKS].index;
-            const uint64_t drop_frames =
-                static_cast<uint64_t>(error_ns) * RATE / 1'000'000'000;
+            const uint64_t drop_frames = static_cast<uint64_t>(error_ns) * RATE / 1'000'000'000;
             if (read + drop_frames >= block_end) {
                 read = block_end;
                 continue;
