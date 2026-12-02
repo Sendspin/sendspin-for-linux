@@ -250,7 +250,8 @@ QString ArtworkFile::set(const QByteArray& image) {
         }
         this->path_ = path;
     }
-    this->last_image_ = image;
+    // Not one whose file could not be written: the next change tries again
+    this->last_image_ = path.isEmpty() ? QByteArray() : image;
     this->url_ = path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString();
     return this->url_;
 }
