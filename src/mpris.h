@@ -44,6 +44,8 @@ public:
 private:
     const QString dir_;
     QString path_;
+    QByteArray last_image_;
+    QString url_;
 };
 
 /// @brief The desktop's media controls for what a server plays to this PC: an MPRIS player on

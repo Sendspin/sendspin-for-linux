@@ -109,11 +109,12 @@ ScrollView {
             font.bold: true
         }
         Label {
-            visible: page.settings.pairedServers.length === 0
+            visible: pairedList.count === 0
             opacity: 0.7
             text: qsTr("None yet.")
         }
         Repeater {
+            id: pairedList
             model: page.settings.pairedServers
 
             RowLayout {
@@ -137,7 +138,7 @@ ScrollView {
         }
         Label {
             Layout.fillWidth: true
-            visible: page.settings.pairedServers.length > 0
+            visible: pairedList.count > 0
             wrapMode: Text.WordWrap
             opacity: 0.7
             text: qsTr("A server that has since unpaired this PC may still be listed.")
