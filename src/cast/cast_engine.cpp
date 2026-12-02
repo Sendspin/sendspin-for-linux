@@ -228,11 +228,11 @@ bool CastEngine::start(uint16_t port, bool discovery) {
                                                         : sendspin::server::LogLevel::WARN;
     // The library never puts a key, a PSK or a client_id in a line
     config.log = [](sendspin::server::LogLevel level, std::string_view line) {
-        const QByteArray text(line.data(), static_cast<qsizetype>(line.size()));
+        const int size = static_cast<int>(line.size());
         if (level == sendspin::server::LogLevel::INFO) {
-            qCDebug(lc_server_lib, "%s", text.constData());
+            qCDebug(lc_server_lib, "%.*s", size, line.data());
         } else {
-            qCWarning(lc_server_lib, "%s", text.constData());
+            qCWarning(lc_server_lib, "%.*s", size, line.data());
         }
     };
 

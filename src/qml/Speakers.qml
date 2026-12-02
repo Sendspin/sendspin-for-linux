@@ -188,6 +188,7 @@ ScrollView {
                 visible: dialog.step === SettingsModel.Starting
                          || dialog.step === SettingsModel.Checking
                          || dialog.step === SettingsModel.Waiting
+                running: visible
             }
             Label {
                 Layout.fillWidth: true

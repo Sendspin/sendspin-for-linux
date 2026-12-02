@@ -109,11 +109,19 @@ bool BlobStore::save(std::string_view key, std::span<const uint8_t> data) {
     }
     // A temporary left by a crash keeps its old mode through O_CREAT
     bool ok = ::fchmod(fd, 0600) == 0 && write_all(fd, data) && ::fsync(fd) == 0;
-    ok = ::close(fd) == 0 && ok;
-    ok = ok && ::rename(tmp.c_str(), path.c_str()) == 0;
+    // Of the step that failed: close() may set its own
+    int error = ok ? 0 : errno;
+    if (::close(fd) != 0 && ok) {
+        ok = false;
+        error = errno;
+    }
+    if (ok && ::rename(tmp.c_str(), path.c_str()) != 0) {
+        ok = false;
+        error = errno;
+    }
     if (!ok) {
         qCWarning(lc_store, "cannot write %.*s: %s", static_cast<int>(key.size()), key.data(),
-                  std::strerror(errno));
+                  std::strerror(error));
         ::unlink(tmp.c_str());
         return false;
     }
