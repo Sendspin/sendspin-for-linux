@@ -70,6 +70,16 @@ public:
     int notified_ = 0;
     int closed_ = 0;
 
+    /// As the desktop does when the user dismisses one
+    void dismiss(quint32 id) {
+        this->showing_.remove(id);
+        QDBusMessage signal = QDBusMessage::createSignal(
+            DESKTOP_PATH, QStringLiteral("org.freedesktop.Notifications"),
+            QStringLiteral("NotificationClosed"));
+        signal << id << quint32{2};
+        QDBusConnection::sessionBus().send(signal);
+    }
+
     /// The `image-data` hint of one showing, as the image it carries; null without one
     QImage image(quint32 id) const {
         const QVariant hint = this->showing_.value(id).hints.value("image-data");
@@ -240,6 +250,33 @@ private slots:
         notifier.show("Paired with Music Assistant");
         notifier.show("Pairing code: 123-456", {}, true);
         QVERIFY(!expiry->isActive());
+    }
+
+    void aDismissedOneIsNotTheOneToReplace() {
+        Notifier notifier("pairing", DESKTOP, false);
+        notifier.show("Pairing code: 123-456", {}, true);
+        QTRY_COMPARE(this->desktop_->notified_, 1);
+        const quint32 first = this->desktop_->showing_.firstKey();
+        let_the_id_arrive();
+        this->desktop_->dismiss(first);
+        // The signal is the desktop's to send
+        QTest::qWait(250);
+
+        notifier.show("Paired with Music Assistant");
+        QTRY_COMPARE(this->desktop_->notified_, 2);
+        QCOMPARE(this->desktop_->showing_.size(), 1);
+        QVERIFY(this->desktop_->showing_.firstKey() != first);
+    }
+
+    void whatShowsGoesWithTheNotifier() {
+        {
+            Notifier notifier("pairing", DESKTOP, false);
+            notifier.show("Pairing code: 123-456", {}, true);
+            QTRY_COMPARE(this->desktop_->notified_, 1);
+            let_the_id_arrive();
+        }
+        QTRY_COMPARE(this->desktop_->closed_, 1);
+        QVERIFY(this->desktop_->showing_.isEmpty());
     }
 
     void anotherNotificationsActionIsNotOurs() {

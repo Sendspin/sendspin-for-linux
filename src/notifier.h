@@ -68,7 +68,6 @@ private:
     /// Takes a passing notification off the portal, which keeps one until told
     QTimer expiry_{this};
     quint32 id_{0};
-    bool persistent_{false};
     /// Counts show() and close() calls, so a late reply to an old show() is recognised
     quint32 generation_{0};
     /// The server lists `body-markup`, so a body's `<` and `&` are escaped. True until it

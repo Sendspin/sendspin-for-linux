@@ -115,7 +115,8 @@ Notifier::Notifier(const QString& id, const QString& service, bool portal, QObje
 }
 
 Notifier::~Notifier() {
-    if (this->persistent_ && QDBusConnection::sessionBus().isConnected()) {
+    // A pairing code never expires: left showing, it would outlive the app
+    if (QDBusConnection::sessionBus().isConnected()) {
         this->close();
     }
 }
@@ -128,9 +129,9 @@ void Notifier::onActionInvoked(quint32 id, const QString& key) {
 }
 
 void Notifier::onNotificationClosed(quint32 id, quint32 /*reason*/) {
+    // Gone, so not one to replace
     if (id != 0 && id == this->id_) {
         this->id_ = 0;
-        this->persistent_ = false;
     }
 }
 
@@ -212,7 +213,6 @@ void Notifier::show_track(const QString& summary, const QString& body, const QIm
 }
 
 void Notifier::send_(const Notice& notice) {
-    this->persistent_ = notice.persistent;
     const QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
         return;
@@ -269,7 +269,6 @@ void Notifier::close_notification_(quint32 id) {
 }
 
 void Notifier::close() {
-    this->persistent_ = false;
     if (this->portal_) {
         this->remove_from_portal();
         return;
