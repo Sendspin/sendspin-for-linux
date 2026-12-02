@@ -90,7 +90,9 @@ SettingsModel::SettingsModel(Client& client, CastEngine& cast, Outputs& outputs,
       servers_(servers),
       updates_(updates),
       installer_(installer),
-      running_name_(client.name()) {
+      running_name_(client.name()),
+      default_device_name_(::device_name()),
+      device_name_(stored_device_name()) {
     connect(&updates, &UpdateChecker::changed, this, &SettingsModel::updateChanged);
     connect(&installer, &UpdateInstaller::changed, this, &SettingsModel::updateChanged);
     connect(&outputs, &Outputs::changed, this, &SettingsModel::outputsChanged);
@@ -133,24 +135,26 @@ SettingsModel::SettingsModel(Client& client, CastEngine& cast, Outputs& outputs,
 // ==============================================================================
 
 QString SettingsModel::device_name() const {
-    return stored_device_name();
+    return this->device_name_;
 }
 
 QString SettingsModel::default_device_name() const {
-    return ::device_name();
+    return this->default_device_name_;
 }
 
 bool SettingsModel::device_name_waits() const {
-    return this->device_name() != this->running_name_;
+    return this->device_name_ != this->running_name_;
 }
 
 void SettingsModel::setDeviceName(const QString& name) {
     const QString wanted = name.trimmed();
-    if ((wanted.isEmpty() ? this->default_device_name() : wanted) == this->device_name()) {
+    const QString effective = wanted.isEmpty() ? this->default_device_name_ : wanted;
+    if (effective == this->device_name_) {
         return;
     }
+    this->device_name_ = effective;
     QSettings settings = store();
-    if (wanted.isEmpty() || wanted == this->default_device_name()) {
+    if (wanted.isEmpty() || wanted == this->default_device_name_) {
         // Not kept, so it follows a hostname that changes
         settings.remove(KEY_NAME);
     } else {
