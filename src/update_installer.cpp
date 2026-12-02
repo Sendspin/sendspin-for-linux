@@ -256,45 +256,42 @@ void UpdateInstaller::fetch_(const QUrl& url, const QString& name, bool is_packa
                     }
                 });
     }
-    connect(reply, &QNetworkReply::finished, this,
-            [this, reply, file, opened, limit, name, attempt] {
-                this->replies_.removeOne(reply);
-                bool within_limit = true;
-                if (opened) {
-                    const QByteArray tail = reply->readAll();
-                    if (file->size() + tail.size() > limit) {
-                        within_limit = false;
-                    } else if (!tail.isEmpty() && file->write(tail) < 0) {
-                        within_limit = false;
-                    }
+    connect(
+        reply, &QNetworkReply::finished, this, [this, reply, file, opened, limit, name, attempt] {
+            this->replies_.removeOne(reply);
+            bool within_limit = true;
+            if (opened) {
+                const QByteArray tail = reply->readAll();
+                if (file->size() + tail.size() > limit) {
+                    within_limit = false;
+                } else if (!tail.isEmpty() && file->write(tail) < 0) {
+                    within_limit = false;
                 }
-                // A write that failed shows in the file's own error, a full disk for one
-                const bool ok = opened && within_limit && reply->error() == QNetworkReply::NoError &&
-                                file->flush() && file->error() == QFileDevice::NoError;
-                file->close();
-                reply->deleteLater();
-                if (attempt != this->attempt_ || this->state_ != State::DOWNLOADING) {
-                    // Another of the three failed first, and this may be a later try already
-                    return;
-                }
-                --this->fetching_;
-                if (!ok) {
-                    qCWarning(lc_update_install, "%s did not download: %s", qUtf8Printable(name),
-                              qUtf8Printable(reply->errorString()));
-                    this->abort_downloads_();
-                    this->dir_.reset();
-                    this->set_state_(State::FAILED, Failure::DOWNLOAD);
-                    return;
-                }
-                if (this->fetching_ == 0) {
-                    this->set_state_(State::VERIFYING);
-                    this->run_(this->system_.helper,
-                               QStringList{QStringLiteral("verify")} + this->files_);
-                }
-            });
-    if (!opened) {
-        reply->abort();
-    }
+            }
+            // A write that failed shows in the file's own error, a full disk for one
+            const bool ok = opened && within_limit && reply->error() == QNetworkReply::NoError &&
+                            file->flush() && file->error() == QFileDevice::NoError;
+            file->close();
+            reply->deleteLater();
+            if (attempt != this->attempt_ || this->state_ != State::DOWNLOADING) {
+                // Another of the three failed first, and this may be a later try already
+                return;
+            }
+            --this->fetching_;
+            if (!ok) {
+                qCWarning(lc_update_install, "%s did not download: %s", qUtf8Printable(name),
+                          qUtf8Printable(reply->errorString()));
+                this->abort_downloads_();
+                this->dir_.reset();
+                this->set_state_(State::FAILED, Failure::DOWNLOAD);
+                return;
+            }
+            if (this->fetching_ == 0) {
+                this->set_state_(State::VERIFYING);
+                this->run_(this->system_.helper,
+                           QStringList{QStringLiteral("verify")} + this->files_);
+            }
+        });
 }
 
 void UpdateInstaller::run_(const QString& program, const QStringList& arguments) {

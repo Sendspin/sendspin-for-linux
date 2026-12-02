@@ -280,6 +280,26 @@ private slots:
         QVERIFY(machine.ran().isEmpty());
     }
 
+    // The package's name has no place in the download's directory
+    void aFileThatCannotBeWrittenFailsIt() {
+        const ReleaseServer server;
+        const UpdateMachine machine;
+        UpdateInstaller::System system = machine.system;
+        system.cpu = QStringLiteral("no/such");
+        UpdateInstaller installer(system);
+        QVERIFY(probe(installer));
+        Release release = release_of(server);
+        const QString package =
+            update::package_name(release.version, system.os_id, system.os_version, system.cpu);
+        QVERIFY(!package.isEmpty());
+        release.files[package] = release.files.value(ReleaseServer::PACKAGE);
+        QVERIFY(installer.can_install(release));
+        install(installer, release);
+        QCOMPARE(installer.state(), State::FAILED);
+        QCOMPARE(installer.failure(), Failure::DOWNLOAD);
+        QVERIFY(machine.ran().isEmpty());
+    }
+
     void aFileThatDoesNotDownloadFailsIt() {
         ReleaseServer server;
         const UpdateMachine machine;
