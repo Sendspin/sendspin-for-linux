@@ -265,6 +265,8 @@ bool PlaybackStream::open_(const Format& format) {
 
     // The format and the ring change here, while no process callback can run
     ++this->generation_;
+    this->gain_sets_.fetch_add(1);
+    this->mute_sets_.fetch_add(1);
     this->format_ = format;
     this->bytes_per_frame_ = static_cast<size_t>(format.channels) * (format.bits / 8U);
     const size_t frames = ring_frames(format.rate);
@@ -388,6 +390,8 @@ void PlaybackStream::close_(bool owe_remaining) {
             static_cast<uint32_t>(this->ring_.available() / this->bytes_per_frame_));
     }
     ++this->generation_;
+    this->gain_sets_.fetch_add(1);
+    this->mute_sets_.fetch_add(1);
     this->format_ = {};
     this->bytes_per_frame_ = 0;
     this->ring_.reset(0);
@@ -483,17 +487,19 @@ void PlaybackStream::on_control_info(void* data, uint32_t id, const pw_stream_co
         for (uint32_t i = 0; i < control->n_values; i++) {
             gain += control->values[i] / static_cast<float>(control->n_values);
         }
-        if (reported) {
-            self->reported_gain_.store(gain);
-        }
+        const float prev_reported =
+            reported ? self->reported_gain_.exchange(gain) : self->reported_gain_.load();
         // What is wanted is taken, echo or not: a set that changes nothing has no echo
         const bool echo = reported && self->gain_echoes_.take(gain);
-        if (echo || (reported && std::abs(gain - self->gain_.load()) < GAIN_EPSILON)) {
-            self->gain_applied_.store(true);
-        } else if (!self->gain_applied_.load()) {
-            // The volume it was born with
-            self->apply_gain_();
-        } else if (reported && !self->gain_echoes_.awaited()) {
+        if (!self->gain_applied_.load()) {
+            if (echo || (reported && std::abs(gain - self->gain_.load()) < GAIN_EPSILON)) {
+                self->gain_applied_.store(true);
+            } else {
+                // The volume it was born with
+                self->apply_gain_();
+            }
+        } else if (reported && !echo && !self->gain_echoes_.awaited() &&
+                   std::abs(gain - prev_reported) >= GAIN_EPSILON) {
             // The mixer's doing
             const uint32_t sets = self->gain_sets_.load();
             QMetaObject::invokeMethod(
@@ -508,13 +514,15 @@ void PlaybackStream::on_control_info(void* data, uint32_t id, const pw_stream_co
         }
     } else if (id == SPA_PROP_mute && control->n_values != 0) {
         const bool muted = control->values[0] >= 0.5F;
-        self->reported_muted_.store(muted);
+        const bool prev_reported = self->reported_muted_.exchange(muted);
         const bool echo = self->mute_echoes_.take(muted ? 1.0F : 0.0F);
-        if (echo || muted == self->muted_.load()) {
-            self->mute_applied_.store(true);
-        } else if (!self->mute_applied_.load()) {
-            self->apply_mute_();
-        } else if (!self->mute_echoes_.awaited()) {
+        if (!self->mute_applied_.load()) {
+            if (echo || muted == self->muted_.load()) {
+                self->mute_applied_.store(true);
+            } else {
+                self->apply_mute_();
+            }
+        } else if (!echo && !self->mute_echoes_.awaited() && muted != prev_reported) {
             const uint32_t sets = self->mute_sets_.load();
             QMetaObject::invokeMethod(
                 self,
