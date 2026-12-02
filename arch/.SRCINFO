@@ -1,6 +1,6 @@
 pkgbase = sendspin-for-linux
 	pkgdesc = Play this PC's sound on Sendspin speakers
-	pkgver = 0.1.0
+	pkgver = 0.1.1
 	pkgrel = 1
 	url = https://github.com/Sendspin/sendspin-for-linux
 	arch = x86_64
@@ -19,7 +19,7 @@ pkgbase = sendspin-for-linux
 	optdepends = pipewire: the audio daemon the app plays and captures through
 	optdepends = wireplumber: its session manager
 	backup = etc/xdg/autostart/com.sendspin_audio.Sendspin.desktop
-	source = https://github.com/Sendspin/sendspin-for-linux/releases/download/v0.1.0/sendspin-for-linux-0.1.0.tar.xz
+	source = https://github.com/Sendspin/sendspin-for-linux/releases/download/v0.1.1/sendspin-for-linux-0.1.1.tar.xz
 	sha256sums = SKIP
 
 pkgname = sendspin-for-linux
