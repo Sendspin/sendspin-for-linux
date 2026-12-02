@@ -57,6 +57,7 @@ jobs:
           if [ "$FULL" != true ]; then
             tier=$(git -c core.quotePath=false diff --name-only HEAD^1 HEAD | ci/tier.sh)
           fi
+          tier=core # TEMPORARY, to see the core tier run
           echo "tier=$tier" | tee -a "$GITHUB_OUTPUT"
 
   build:
