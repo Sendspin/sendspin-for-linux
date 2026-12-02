@@ -57,7 +57,6 @@ jobs:
           if [ "$FULL" != true ]; then
             tier=$(git -c core.quotePath=false diff --name-only HEAD^1 HEAD | ci/tier.sh)
           fi
-          tier=docs # TEMPORARY, to see the docs tier run
           echo "tier=$tier" | tee -a "$GITHUB_OUTPUT"
 
   build:
@@ -115,7 +114,7 @@ jobs:
           cmake --build build
           ccache --show-stats
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: true # TEMPORARY, to measure a warm build on this branch
+        if: github.ref == 'refs/heads/main'
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ matrix.cache }}-${{ github.sha }}
