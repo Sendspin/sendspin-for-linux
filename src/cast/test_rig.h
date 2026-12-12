@@ -56,16 +56,25 @@ struct Rig {
     }
 
     /// Plays to the Sendspin output for ms, in real time as the graph would: a tone, or silence
-    void play(int ms, bool tone = true) {
+    /// @return the frames it played, which is fewer than ms of them where the machine held it up
+    uint64_t play(int ms, bool tone = true) {
         constexpr uint32_t BLOCK = 480;
+        constexpr uint64_t MAX_LATE =
+            CastEngine::WRITE_JITTER_US * SendspinOutput::RATE / 1'000'000;
         std::vector<float> samples(BLOCK * SendspinOutput::CHANNELS, 0.0F);
         QElapsedTimer clock;
         clock.start();
         uint64_t sent = 0;
+        uint64_t played = 0;
         while (clock.elapsed() < ms) {
             QTest::qWait(5);
             const uint64_t due =
                 static_cast<uint64_t>(clock.elapsed()) * SendspinOutput::RATE / 1000;
+            // A graph loses the cycles a stall costs it, it does not hand them over late in one
+            // go: the input refuses most of such a burst. So a wait that overran is skipped.
+            while (sent + MAX_LATE < due) {
+                sent += BLOCK;
+            }
             for (; sent + BLOCK <= due; sent += BLOCK) {
                 if (tone) {
                     for (uint32_t i = 0; i < BLOCK; i++) {
@@ -78,8 +87,10 @@ struct Rig {
                 }
                 this->engine->feed().take(
                     {samples.data(), BLOCK, SendspinOutput::RATE, raw_now_ns(), !tone});
+                played += BLOCK;
             }
         }
+        return played;
     }
 
     QString dir;
