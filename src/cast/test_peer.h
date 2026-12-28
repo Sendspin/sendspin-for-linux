@@ -5,27 +5,73 @@
 #include <QObject>
 #include <QString>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTimer>
 
 #include <sendspin/client.h>
+#include <sendspin/controller_role.h>
 #include <sendspin/player_role.h>
 
 #include <atomic>
 #include <chrono>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 // For the tests that need a speaker: no part of the app
 
+/// One no other call has returned: the system now and then hands out again what was just closed
 inline uint16_t free_port() {
-    QTcpServer server;
-    server.listen(QHostAddress::LocalHost, 0);
-    return server.serverPort();
+    static std::set<uint16_t> given;
+    for (;;) {
+        QTcpServer server;
+        server.listen(QHostAddress::LocalHost, 0);
+        const uint16_t port = server.serverPort();
+        if (port == 0 || given.insert(port).second) {
+            return port;
+        }
+    }
 }
 
-/// A Sendspin speaker: sendspin-cpp's client with a player role, listening on a local port and
-/// counting what it is given to play.
+/// Stands between a Peer and the server, whichever dials, and passes on what they say to each
+/// other until it is cut: then the server loses the speaker with no goodbye, as when its power
+/// fails.
+class Wire {
+public:
+    explicit Wire(uint16_t listening_end) {
+        this->listener_.listen(QHostAddress::LocalHost, 0);
+        QObject::connect(&this->listener_, &QTcpServer::newConnection, [this, listening_end] {
+            while (QTcpSocket* dialer = this->listener_.nextPendingConnection()) {
+                auto* other = new QTcpSocket(dialer);
+                other->connectToHost(QHostAddress::LocalHost, listening_end);
+                QObject::connect(dialer, &QTcpSocket::readyRead, other,
+                                 [dialer, other] { other->write(dialer->readAll()); });
+                QObject::connect(other, &QTcpSocket::readyRead, dialer,
+                                 [dialer, other] { dialer->write(other->readAll()); });
+                this->sockets_.insert(this->sockets_.end(), {other, dialer});
+            }
+        });
+    }
+
+    uint16_t port() const {
+        return this->listener_.serverPort();
+    }
+
+    void cut() {
+        for (QTcpSocket* socket : this->sockets_) {
+            socket->abort();
+        }
+    }
+
+private:
+    QTcpServer listener_;
+    std::vector<QTcpSocket*> sockets_;  ///< the listener's children, as long as it lives
+};
+
+/// A Sendspin speaker: sendspin-cpp's client with a player role and a controller's buttons,
+/// listening on a local port and counting what it is given to play.
 class Peer : public sendspin::PlayerRoleListener,
              public sendspin::SendspinClientListener,
              public sendspin::SendspinNetworkProvider {
@@ -46,6 +92,7 @@ public:
         player.audio_formats = {{sendspin::SendspinCodecFormat::PCM, 2, 48000, 16}};
         this->player_ = &this->client_.add_player(std::move(player));
         this->player_->set_listener(this);
+        this->controller_ = &this->client_.add_controller();
         this->started = this->client_.start();
         QObject::connect(&this->pump_, &QTimer::timeout, [this] { this->client_.loop(); });
         this->pump_.start(2);
@@ -67,9 +114,30 @@ public:
                      : QString();
     }
 
+    /// Connects to the server by itself, so once it is away the server can't dial it
+    void dial(uint16_t server_port) {
+        this->client_.connect_to("ws://127.0.0.1:" + std::to_string(server_port) + "/sendspin");
+    }
+
+    /// Runs it without the event loop, so that what it does reaches the server and not yet the app
+    void run_alone(std::chrono::milliseconds time) {
+        const auto end = std::chrono::steady_clock::now() + time;
+        while (std::chrono::steady_clock::now() < end) {
+            this->client_.loop();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
     /// As its own button would, when it waits for one before it pairs
     void allow_pairing() {
         this->client_.confirm_pairing_window();
+    }
+
+    /// As its own button would: on to the next group that plays, or out of it
+    /// @return false while the server offers no such command
+    bool press_switch() {
+        return this->controller_->send_command(
+            {.command = sendspin::SendspinControllerCommand::SWITCH});
     }
 
     /// As its own button would: client/leave
@@ -148,6 +216,7 @@ private:
     ClientPersistence persistence_;
     sendspin::SendspinClient client_;
     sendspin::PlayerRole* player_{nullptr};
+    sendspin::ControllerRole* controller_{nullptr};
     int64_t played_until_us_{0};  ///< sync task thread only
     QTimer pump_;
 };

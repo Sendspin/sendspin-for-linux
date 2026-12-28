@@ -64,9 +64,9 @@ than 1.4.2 API without a fallback.
   test per rule; `cast_engine` carries them out on the embedded server; `cast_feed` is the only
   part on PipeWire's realtime thread. `cast_engine_test` runs a real sendspin-cpp player on the
   loopback interface, so it needs no speaker and no mDNS; `test_peer.h` is that player, for any
-  test that needs a speaker. Its cases wait out the engine's own timing, so they are four files,
-  `cast_engine_test` and `cast_engine_{stream,return,local}_test`, that `ctest -j` runs side by
-  side on the rig in `test_rig.h`: a new case goes in the one whose subject it shares.
+  test that needs a speaker. Its cases wait out the engine's own timing, so they are five files,
+  `cast_engine_test` and `cast_engine_{stream,return,loss,local}_test`, that `ctest -j` runs side
+  by side on the rig in `test_rig.h`: a new case goes in the one whose subject it shares.
 - `src/picker/` — the picker and what the tray shows. `picker` asks `speaker_menu` what each row
   shows and what a click leads to, and carries that out on the cast engine, the client and the
   default output; it holds no rules of its own. `qml/` is the window. `picker_test` loads the QML
