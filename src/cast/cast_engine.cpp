@@ -282,7 +282,8 @@ void CastEngine::stop() {
         speaker.listed = false;
         speaker.facts.connected = false;
         speaker.facts.in_cast = false;
-        speaker.group.reset();
+        speaker.cant_play = false;
+        speaker.arrived = false;
     }
 }
 
@@ -302,7 +303,7 @@ void CastEngine::add(const QString& id) {
     if (!speaker->presents_as.isEmpty()) {
         // The new identity takes the place of the one it presented itself as
         if (Speaker* old = this->find_(speaker->presents_as)) {
-            old->facts.ticked = false;
+            this->untick_(*old);
         }
         speaker->presents_as.clear();
     }
@@ -335,12 +336,7 @@ void CastEngine::remove(const QString& id) {
             return;
         }
     }
-    this->set_ticked_(*speaker, false);
-    const std::optional<GroupId> lobby = this->server_->default_group();
-    if (!speaker->facts.connected && !speaker->client_id.empty() && this->cast_exists_ && lobby) {
-        // Gives up the place the library keeps for it in the cast group while it is away
-        (void)this->server_->move_client(speaker->client_id, *lobby);
-    }
+    this->untick_(*speaker);
     this->refresh_();
 }
 
@@ -465,18 +461,24 @@ void CastEngine::on_connected_(const ClientInfo& info) {
     this->sync_clients_();
     if (Speaker* speaker = this->find_client_(info.client_id)) {
         speaker->left_as.reset();
+        speaker->arrived = true;
+        speaker->facts.in_cast = contains(this->cast_members_, info.client_id);
+        if (speaker->facts.in_cast) {
+            qCInfo(lc_cast, "%s is back in the group", qUtf8Printable(speaker->name));
+        }
     }
     this->refresh_();
 }
 
 void CastEngine::on_disconnected_(const ClientInfo& info, const ClientDisconnect& disconnect) {
+    std::erase(this->cast_members_, info.client_id);
     if (Speaker* speaker = this->find_client_(info.client_id)) {
         // Only the group's: the rest connect and are refused each minute another server has them
-        if (this->cast_group_ && speaker->group == this->cast_group_) {
+        if (speaker->facts.in_cast) {
             qCInfo(lc_cast, "%s left the group: disconnected", qUtf8Printable(speaker->name));
         }
         speaker->left_as = speaker_menu::after_disconnect(disconnect);
-        speaker->group.reset();
+        speaker->arrived = false;
         speaker->facts.in_cast = false;
         speaker->busy_until_ns = 0;
         speaker->cant_play = false;
@@ -516,25 +518,17 @@ void CastEngine::on_error_(const ServerError& error) {
 }
 
 void CastEngine::on_group_changed_(const GroupInfo& group) {
-    // A member the engine has not met yet is in clients() already
-    this->sync_clients_();
+    if (this->cast_group_ != group.id) {
+        this->refresh_();
+        return;
+    }
+    // Kept for on_connected_(): a speaker the library puts back into the group is reported in it
+    // before it is connected, when clients() does not list it yet
+    this->cast_members_ = group.client_ids;
     const int64_t now_ns = raw_now_ns();
-    const bool is_cast = this->cast_group_ == group.id;
     for (Speaker& speaker : this->speakers_) {
-        if (speaker.client_id.empty()) {
-            continue;
-        }
         const bool member = contains(group.client_ids, speaker.client_id);
-        const bool was_member = is_cast ? speaker.facts.in_cast : speaker.group == group.id;
-        if (member == was_member) {
-            continue;
-        }
-        if (member) {
-            speaker.group = group.id;
-        } else if (speaker.group == group.id) {
-            speaker.group.reset();
-        }
-        if (!is_cast) {
+        if (!speaker.arrived || member == speaker.facts.in_cast) {
             continue;
         }
         const bool ours = now_ns < speaker.busy_until_ns;
@@ -653,18 +647,13 @@ void CastEngine::sync_clients_() {
         speaker.can_pair = info.pairing_offers != sendspin::server::PairingOffers{};
         speaker.has_player = contains(info.roles, PLAYER_ROLE);
     }
-    for (Speaker& speaker : this->speakers_) {
-        if (!speaker.facts.connected) {
-            speaker.group.reset();
-            speaker.facts.in_cast = false;
-            speaker.cant_play = false;
-        }
-    }
+    // in_cast is not touched: clients() is ahead of the events, and a group event still on its way
+    // would then look like the speaker's own `switch`
 
     // The library sets a group's volume and mute on the players active in it at that moment,
     // and does not say when one that joins has become so: they are sent again for a while
     for (Speaker& speaker : this->speakers_) {
-        const bool plays = speaker.facts.in_cast && speaker.has_player;
+        const bool plays = speaker.facts.connected && speaker.facts.in_cast && speaker.has_player;
         if (plays && !speaker.plays) {
             this->levels_until_ns_ = raw_now_ns() + STEP_NS;
         }
@@ -708,6 +697,10 @@ void CastEngine::take_steps_(int64_t now_ns) {
     const std::optional<GroupId> lobby = this->server_->default_group();
     for (Speaker& speaker : this->speakers_) {
         if (speaker.client_id.empty() || now_ns < speaker.busy_until_ns) {
+            continue;
+        }
+        // clients() is ahead: the library may have put it back into the cast group already
+        if (speaker.facts.connected && !speaker.arrived) {
             continue;
         }
         bool taken = true;
@@ -788,7 +781,7 @@ void CastEngine::update_input_(int64_t now_ns) {
     }
 
     const bool speaker_plays = std::ranges::any_of(this->speakers_, [](const Speaker& speaker) {
-        return speaker.facts.in_cast && speaker.has_player;
+        return speaker.facts.connected && speaker.facts.in_cast && speaker.has_player;
     });
     const bool playing = speaker_menu::sendspin_plays(
         this->feed_.has_sound(now_ns), speaker_menu::Route::SPEAKERS, speaker_plays, false);
@@ -861,6 +854,7 @@ void CastEngine::update_local_(int64_t now_ns) {
 void CastEngine::release_cast_() {
     this->feed_.detach();
     this->cast_group_.reset();
+    this->cast_members_.clear();
     this->cast_exists_ = false;
     for (Speaker& speaker : this->speakers_) {
         speaker.facts.in_cast = false;
@@ -973,6 +967,15 @@ void CastEngine::set_ticked_(Speaker& speaker, bool ticked) {
     if (speaker.facts.ticked != ticked) {
         speaker.facts.ticked = ticked;
         this->save_ticked_();
+    }
+}
+
+void CastEngine::untick_(Speaker& speaker) {
+    this->set_ticked_(speaker, false);
+    const std::optional<GroupId> lobby = this->server_->default_group();
+    if (!speaker.facts.connected && !speaker.client_id.empty() && this->cast_exists_ && lobby) {
+        // Gives up the place the library keeps for it in the cast group while it is away
+        (void)this->server_->move_client(speaker.client_id, *lobby);
     }
 }
 

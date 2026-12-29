@@ -2,12 +2,16 @@
 
 #include "audio/sendspin_output.h"
 #include "cast/cast_engine.h"
+#include "cast/test_peer.h"
 
 #include <QElapsedTimer>
 #include <QSettings>
 #include <QString>
+#include <QStringList>
+#include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 #include <memory>
@@ -55,6 +59,24 @@ struct Rig {
         return row != nullptr ? row->row.status : speaker_menu::Status::NONE;
     }
 
+    /// Adds them all once they are listed
+    /// @return whether they are in the group and it takes sound
+    bool join(const QStringList& ids) {
+        const auto all = [&ids](auto ready) {
+            return QTest::qWaitFor([&] { return std::ranges::all_of(ids, ready); });
+        };
+        if (!all([this](const QString& id) { return this->row(id) != nullptr; })) {
+            return false;
+        }
+        for (const QString& id : ids) {
+            this->engine->add(id);
+        }
+        return all([this](const QString& id) {
+                   return this->check(id) == speaker_menu::Check::FILLED;
+               }) &&
+               QTest::qWaitFor([this] { return this->engine->feed().input() != nullptr; });
+    }
+
     /// Plays to the Sendspin output for ms, in real time as the graph would: a tone, or silence
     /// @return the frames it played, which is fewer than ms of them where the machine held it up
     uint64_t play(int ms, bool tone = true) {
@@ -97,4 +119,49 @@ struct Rig {
     SendspinOutput output;
     std::unique_ptr<CastEngine> engine;
     uint64_t frame{0};
+};
+
+/// A home for the app's data and one for each of two speakers that are paired with it, made once
+/// for the cases that share them: adding a speaker paired just now, or never, takes the engine
+/// 2 s before it moves it
+class PairedHomes {
+public:
+    /// @return whether both were paired
+    bool make() {
+        Rig rig(this->app(), free_port());
+        if (!rig.engine->start(0, false)) {
+            return false;
+        }
+        for (const QString& dir : {this->kitchen(), this->bedroom()}) {
+            Peer peer(dir, free_port(), false);
+            const QString id = peer.id();
+            peer.dial(rig.engine->port());
+            if (!QTest::qWaitFor([&] { return rig.row(id) != nullptr; }) ||
+                !rig.engine->submitPairingToken(id, peer.token()) ||
+                !QTest::qWaitFor([&] { return rig.row(id) != nullptr && rig.row(id)->paired; })) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Forgets what the app was set to, not whom it is paired with
+    void reset_settings() const {
+        QSettings(this->app() + "/cast.ini", QSettings::IniFormat).clear();
+    }
+
+    QString app() const {
+        return this->app_.path();
+    }
+    QString kitchen() const {
+        return this->kitchen_.path();
+    }
+    QString bedroom() const {
+        return this->bedroom_.path();
+    }
+
+private:
+    QTemporaryDir app_;
+    QTemporaryDir kitchen_;
+    QTemporaryDir bedroom_;
 };

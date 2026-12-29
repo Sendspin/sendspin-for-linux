@@ -186,8 +186,10 @@ private:
         std::optional<speaker_menu::Connection> left_as;
         /// It lists no format the server can produce
         bool cant_play{false};
-        /// The group it was last reported in
-        std::optional<sendspin::server::GroupId> group;
+        /// Between on_connected_() and on_disconnected_(). Only then is a change of group a step
+        /// of ours or the speaker's own; before, the library places it, in the group it dropped
+        /// out of if it is back soon enough.
+        bool arrived{false};
         /// A step is under way; until this passes or its group changes, none follows, and a
         /// change of group is ours rather than the speaker's own
         int64_t busy_until_ns{0};
@@ -224,6 +226,7 @@ private:
     Speaker* find_client_(const std::string& client_id);
     speaker_menu::Connection connection_of_(const Speaker& speaker) const;
     void set_ticked_(Speaker& speaker, bool ticked);
+    void untick_(Speaker& speaker);
     void set_discovery_available_(bool available);
 
     void load_settings_();
@@ -248,6 +251,8 @@ private:
     std::vector<Speaker> speakers_;
     /// The group the app casts into; it lasts while a speaker is added
     std::optional<sendspin::server::GroupId> cast_group_;
+    /// Who was last reported in it, speakers that have not arrived and are in no row included
+    std::vector<std::string> cast_members_;
     /// The server listed it: it takes an input and moves
     bool cast_exists_{false};
     /// When a group asked for and never listed is given up: its first member didn't move

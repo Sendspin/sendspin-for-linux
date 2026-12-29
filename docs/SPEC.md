@@ -244,9 +244,11 @@ group of its own, so the app never plays on a speaker the user didn't tick.
 - The ticked set is the app's own setting, kept by `client_id`. The library's approval and
   pairing records say who *may* play, not who is ticked.
 - The library keeps a speaker's place in the cast group only after a drop or a `restart`
-  goodbye, and only for `ServerTiming::group_rejoin_grace_us` (180 s). In every other case a
-  ticked speaker comes back into the lobby, so the app moves each ticked speaker into the cast
-  group on every `on_client_connected()`. The same at startup, for the stored set.
+  goodbye, and only for `ServerTiming::group_rejoin_grace_us` (180 s). Back within that, a
+  speaker is reported in the group before `on_client_connected()`: the library's doing, which
+  ticks nothing. In every other case a ticked speaker comes back into the lobby, so the app
+  moves each ticked speaker into the cast group on every `on_client_connected()`. The same at
+  startup, for the stored set.
 - `create_group()` and `move_client()` do nothing for a speaker that isn't connected and holds
   no place, which is why a tick may have to wait for the connection.
 - **A speaker can move itself.** The server always offers a controller the `switch` command and
